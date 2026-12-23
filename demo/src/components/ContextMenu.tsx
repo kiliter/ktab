@@ -1,0 +1,508 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronRight,
+  Copy,
+  CopyPlus,
+  ExternalLink,
+  FolderInput,
+  ImageOff,
+  ImagePlus,
+  LogIn,
+  Palette,
+  Pencil,
+  Pin,
+  Plus,
+  Settings,
+  Trash2,
+} from 'lucide-react';
+import { ENV_TONE_STYLES } from '../data/seedData';
+import type { BookmarkItem, GroupItem } from '../types';
+import { BookmarkIcon } from './BookmarkIcon';
+
+const GROUP_ACCENT_SWATCHES = [
+  '#2563EB',
+  '#6366F1',
+  '#0EA5E9',
+  '#10B981',
+  '#F59E0B',
+  '#F97316',
+  '#EC4899',
+  '#0F172A',
+];
+
+export type ContextMenuState =
+  | { kind: 'canvas'; x: number; y: number }
+  | { kind: 'tile'; x: number; y: number; item: BookmarkItem }
+  | {
+      kind: 'group';
+      x: number;
+      y: number;
+      group: GroupItem;
+      index: number;
+      total: number;
+      bookmarkCount: number;
+    };
+
+interface Props {
+  menu: ContextMenuState | null;
+  groups: GroupItem[];
+  onClose: () => void;
+  onLaunch: (title: string, url: string, badge?: string) => void;
+  onCopyUrl: (url: string) => void;
+  onEditItem: (item: BookmarkItem) => void;
+  onDuplicateItem: (item: BookmarkItem) => void;
+  onMoveItemToGroup: (itemId: string, targetGroupId: string) => void;
+  onDeleteItem: (itemId: string) => void;
+  onRenameGroup: (groupId: string) => void;
+  onChangeGroupAccent: (groupId: string, accent: string) => void;
+  onUploadGroupWallpaper: (groupId: string) => void;
+  onResetGroupWallpaper: (groupId: string) => void;
+  onMoveGroup: (groupId: string, direction: 'left' | 'right') => void;
+  onDeleteGroup: (groupId: string) => void;
+  onAddNewNode: () => void;
+  onUploadCurrentTabWallpaper: () => void;
+  onCycleWallpaper: () => void;
+  onOpenPopupDemo: () => void;
+  onOpenSettings: () => void;
+  onOpenAuthPage: () => void;
+}
+
+export const ContextMenu: React.FC<Props> = ({
+  menu,
+  groups,
+  onClose,
+  onLaunch,
+  onCopyUrl,
+  onEditItem,
+  onDuplicateItem,
+  onMoveItemToGroup,
+  onDeleteItem,
+  onRenameGroup,
+  onChangeGroupAccent,
+  onUploadGroupWallpaper,
+  onResetGroupWallpaper,
+  onMoveGroup,
+  onDeleteGroup,
+  onAddNewNode,
+  onUploadCurrentTabWallpaper,
+  onCycleWallpaper,
+  onOpenPopupDemo,
+  onOpenSettings,
+  onOpenAuthPage,
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [showMoveSub, setShowMoveSub] = useState(false);
+
+  useEffect(() => {
+    setShowMoveSub(false);
+  }, [menu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menu, onClose]);
+
+  if (!menu) return null;
+
+  // Smart viewport clamping so menu never clips off screen
+  const menuWidth = 240;
+  const estHeight = menu.kind === 'tile' ? 320 : menu.kind === 'group' ? 310 : 230;
+  const left = Math.min(menu.x, Math.max(12, window.innerWidth - menuWidth - 12));
+  const top = Math.min(menu.y, Math.max(12, window.innerHeight - estHeight - 12));
+
+  return (
+    <div
+      ref={ref}
+      style={{ left, top, width: menuWidth }}
+      onContextMenu={(e) => e.preventDefault()}
+      className="fixed z-[120] glass-popover rounded-2xl p-1.5 animate-card-enter select-none"
+    >
+      {menu.kind === 'tile' ? (
+        <>
+          {/* Tile Identity Header */}
+          <div className="flex items-center gap-2.5 px-2.5 py-2 mb-1 border-b border-slate-200/70">
+            <BookmarkIcon
+              iconType={menu.item.iconType}
+              iconValue={menu.item.iconValue}
+              accentColor={menu.item.accentColor}
+              size="sm"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">
+                {menu.item.title}
+              </div>
+              <div className="font-mono-tech text-[10px] text-slate-400 truncate">
+                {menu.item.url}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onLaunch(menu.item.title, menu.item.url);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-800 hover:bg-sky-50 hover:text-sky-700 transition-colors cursor-pointer"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-sky-600" />
+            <span>新标签页打开主地址</span>
+          </button>
+
+          {/* Direct multi-environment quick links inside context menu */}
+          {menu.item.environments && menu.item.environments.length > 0 && (
+            <div className="my-1 py-1 border-y border-slate-200/70 space-y-0.5">
+              <div className="px-2.5 py-0.5 font-mono-tech text-[9.5px] font-semibold text-slate-400 uppercase">
+                直达环境 ({menu.item.environments.length})
+              </div>
+              {menu.item.environments.map((env) => {
+                const tone = ENV_TONE_STYLES[env.tone];
+                return (
+                  <button
+                    key={env.id}
+                    type="button"
+                    onClick={() => {
+                      onLaunch(`${menu.item.title} · ${env.label}`, env.url, env.label);
+                      onClose();
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-700 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: tone.dot }}
+                      />
+                      {env.label}
+                    </span>
+                    <span className="font-mono-tech text-[10px] text-slate-400">
+                      {env.note || '打开'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              onCopyUrl(menu.item.url);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5 text-slate-500" />
+            <span>复制链接地址</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onEditItem(menu.item);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5 text-slate-500" />
+            <span>编辑节点与环境</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onDuplicateItem(menu.item);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <CopyPlus className="w-3.5 h-3.5 text-slate-500" />
+            <span>创建副本</span>
+          </button>
+
+          {/* Move to group submenu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowMoveSub((v) => !v)}
+              className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <FolderInput className="w-3.5 h-3.5 text-slate-500" />
+                移动到分组
+              </span>
+              <ChevronRight
+                className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                  showMoveSub ? 'rotate-90' : ''
+                }`}
+              />
+            </button>
+            {showMoveSub && (
+              <div className="pl-4 pr-1 py-1 space-y-0.5">
+                {groups
+                  .filter((g) => g.id !== menu.item.groupId)
+                  .map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        onMoveItemToGroup(menu.item.id, g.id);
+                        onClose();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-700 cursor-pointer"
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: g.accent }}
+                      />
+                      {g.name}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <div className="my-1 border-t border-slate-200/70" />
+
+          <button
+            type="button"
+            onClick={() => {
+              onDeleteItem(menu.item.id);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除节点</span>
+          </button>
+        </>
+      ) : menu.kind === 'group' ? (
+        <>
+          {/* Group Header */}
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2 mb-1 border-b border-slate-200/70">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: menu.group.accent }}
+              />
+              <span className="text-xs font-bold text-slate-900 truncate">
+                {menu.group.name}
+              </span>
+            </div>
+            <span className="font-mono-tech text-[10px] text-slate-400 shrink-0">
+              {menu.bookmarkCount} 节点
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onRenameGroup(menu.group.id);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-800 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5 text-slate-500" />
+            <span>重命名分组</span>
+          </button>
+
+          {/* Inline Accent Color Picker */}
+          <div className="px-2.5 py-1.5">
+            <div className="font-mono-tech text-[9.5px] font-semibold text-slate-400 uppercase mb-1.5">
+              分组色标
+            </div>
+            <div className="flex items-center justify-between gap-1">
+              {GROUP_ACCENT_SWATCHES.map((color) => {
+                const active = menu.group.accent.toLowerCase() === color.toLowerCase();
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => onChangeGroupAccent(menu.group.id, color)}
+                    title={`切换色标 ${color}`}
+                    className={`w-5 h-5 rounded-full transition-transform hover:scale-115 cursor-pointer flex items-center justify-center ${
+                      active ? 'ring-2 ring-offset-1 ring-slate-900 scale-110' : ''
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="my-1 border-t border-slate-200/70" />
+
+          <button
+            type="button"
+            onClick={() => {
+              onUploadGroupWallpaper(menu.group.id);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-slate-500" />
+            <span>更换此分组背景图</span>
+          </button>
+
+          {menu.group.wallpaperUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                onResetGroupWallpaper(menu.group.id);
+                onClose();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100/90 transition-colors cursor-pointer"
+            >
+              <ImageOff className="w-3.5 h-3.5 text-slate-400" />
+              <span>恢复跟随全局背景</span>
+            </button>
+          )}
+
+          {/* Reorder Left / Right */}
+          {menu.total > 1 && (
+            <div className="grid grid-cols-2 gap-1 px-1 pt-1">
+              <button
+                type="button"
+                disabled={menu.index === 0}
+                onClick={() => {
+                  onMoveGroup(menu.group.id, 'left');
+                  onClose();
+                }}
+                className="flex items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium text-slate-700 hover:bg-slate-100/90 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ArrowLeft className="w-3 h-3" />
+                <span>左移</span>
+              </button>
+              <button
+                type="button"
+                disabled={menu.index === menu.total - 1}
+                onClick={() => {
+                  onMoveGroup(menu.group.id, 'right');
+                  onClose();
+                }}
+                className="flex items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium text-slate-700 hover:bg-slate-100/90 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <span>右移</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          <div className="my-1 border-t border-slate-200/70" />
+
+          {menu.total <= 1 ? (
+            <div className="px-2.5 py-1.5 text-[11px] text-slate-400 text-center">
+              至少需保留 1 个空间分组
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onDeleteGroup(menu.group.id);
+                onClose();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>删除分组</span>
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="px-2.5 py-1.5 mb-1 border-b border-slate-200/70 font-mono-tech text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+            KTAB // 快捷操作
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onAddNewNode();
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-800 hover:bg-sky-50 hover:text-sky-700 transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-sky-600" />
+            <span>新增快捷节点</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onUploadCurrentTabWallpaper();
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-700 transition-colors cursor-pointer"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-sky-600" />
+            <span>为当前分组上传背景图</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onCycleWallpaper();
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Palette className="w-3.5 h-3.5 text-indigo-500" />
+            <span>切换壁纸库下一张背景</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenPopupDemo();
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Pin className="w-3.5 h-3.5 text-sky-500" />
+            <span>一键收藏当前页</span>
+          </button>
+
+          <div className="my-1 border-t border-slate-200/70" />
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenSettings();
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5 text-slate-500" />
+            <span>系统设置中心</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAuthPage();
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <LogIn className="w-3.5 h-3.5 text-slate-500" />
+            <span>登录页 / 切换云同步账号</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+};

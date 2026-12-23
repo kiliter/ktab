@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>收藏当前页到 ktab</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        width: 356px;
+        min-height: 240px;
+        background: linear-gradient(155deg, #fffdf9 0%, #faf5eb 58%, #f2e8d7 100%);
+        color: #1c1917;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+          "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .shell {
+        padding: 16px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 14px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .brand img {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        border: 1px solid rgba(200, 158, 66, 0.34);
+      }
+
+      .brand-name {
+        font-size: 14.5px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: #171512;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        background: #f5ecdc;
+        color: #5c4e3c;
+        border: 1px solid rgba(200, 158, 66, 0.32);
+      }
+
+      .status-pill.connected {
+        background: #edf8f3;
+        color: #065f46;
+        border-color: rgba(16, 185, 129, 0.3);
+      }
+
+      .status-pill.offline {
+        background: #fcf4df;
+        color: #8c6620;
+        border-color: rgba(200, 158, 66, 0.42);
+      }
+
+      .status-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      /* Pearl-porcelain & 18K champagne gold preview card */
+      .preview-card {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: #fffdf9;
+        border: 1px solid rgba(200, 158, 66, 0.4);
+        box-shadow:
+          0 8px 18px -10px rgba(58, 40, 12, 0.18),
+          inset 0 1px 0 rgba(255, 255, 255, 0.96);
+        margin-bottom: 13px;
+      }
+
+      .icon-box {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #fffcf6;
+        border: 1px solid rgba(200, 158, 66, 0.32);
+        overflow: hidden;
+        font-size: 15px;
+        font-weight: 700;
+        color: #171512;
+      }
+
+      .icon-box img {
+        width: 26px;
+        height: 26px;
+        object-fit: contain;
+      }
+
+      .preview-meta {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .preview-url {
+        font-size: 11.5px;
+        color: #786b58;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .preview-badge {
+        display: inline-block;
+        margin-top: 3px;
+        padding: 1.5px 6px;
+        border-radius: 6px;
+        font-size: 10.5px;
+        font-weight: 600;
+        background: #f9efd8;
+        color: #8c6620;
+        border: 1px solid rgba(200, 158, 66, 0.3);
+      }
+
+      .field {
+        margin-bottom: 11px;
+      }
+
+      .label-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 5px;
+      }
+
+      label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #443b30;
+      }
+
+      .optional-tag {
+        font-size: 10.5px;
+        color: #8f806b;
+        font-weight: 500;
+      }
+
+      input[type="text"],
+      input[type="url"],
+      select {
+        width: 100%;
+        height: 36px;
+        padding: 0 11px;
+        border-radius: 10px;
+        border: 1px solid rgba(200, 158, 66, 0.36);
+        background: #fffdf9;
+        color: #1c1917;
+        font-size: 13px;
+        outline: none;
+        transition: border-color 140ms ease, box-shadow 140ms ease;
+      }
+
+      input:focus,
+      select:focus {
+        border-color: #c89e42;
+        box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.16);
+      }
+
+      .env-row {
+        display: grid;
+        grid-template-columns: 1fr 94px;
+        gap: 8px;
+      }
+
+      .btn {
+        width: 100%;
+        height: 38px;
+        border-radius: 11px;
+        border: 0;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease, opacity 140ms ease;
+      }
+
+      .btn:active {
+        transform: scale(0.985);
+      }
+
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: linear-gradient(155deg, #211e19 0%, #171512 100%);
+        color: #f6e3b4;
+        border: 1px solid rgba(212, 175, 55, 0.65);
+        box-shadow:
+          0 6px 16px -5px rgba(23, 21, 18, 0.4),
+          inset 0 1px 0 rgba(255, 248, 220, 0.16);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: linear-gradient(155deg, #2a251e 0%, #1d1a16 100%);
+        border-color: #d4af37;
+        color: #fff6db;
+      }
+
+      .btn-ghost {
+        margin-top: 8px;
+        height: 32px;
+        background: #fffcf6;
+        color: #5c4e3c;
+        border: 1px solid rgba(200, 158, 66, 0.34);
+        font-size: 12px;
+      }
+
+      .btn-ghost:hover {
+        background: #f6ecda;
+        color: #171512;
+        border-color: #c89e42;
+      }
+
+      .feedback {
+        display: none;
+        margin-top: 10px;
+        padding: 9px 11px;
+        border-radius: 10px;
+        font-size: 12px;
+        line-height: 1.45;
+      }
+
+      .feedback.visible {
+        display: block;
+      }
+
+      .feedback.success {
+        background: #edf8f3;
+        color: #065f46;
+        border: 1px solid rgba(16, 185, 129, 0.3);
+      }
+
+      .feedback.error {
+        background: #fef2f2;
+        color: #991b1b;
+        border: 1px solid rgba(239, 68, 68, 0.28);
+      }
+
+      .auth-card {
+        padding: 14px;
+        border-radius: 14px;
+        background: #fffdf9;
+        border: 1px solid rgba(200, 158, 66, 0.4);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
+      }
+
+      .auth-desc {
+        margin: 0 0 12px;
+        font-size: 12.5px;
+        line-height: 1.55;
+        color: #5c4e3c;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      .footer-link {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(200, 158, 66, 0.24);
+        font-size: 11px;
+        color: #786b58;
+      }
+
+      .text-btn {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        color: #9a7025;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .text-btn:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="header">
+        <div class="brand">
+          <img src="icons/icon-48.png" alt="ktab" />
+          <span class="brand-name">收藏到 ktab</span>
+        </div>
+        <span id="conn-pill" class="status-pill offline">
+          <span class="status-dot"></span>
+          <span id="conn-text">未登录</span>
+        </span>
+      </div>
+
+      <!-- Authenticated capture form -->
+      <div id="capture-view" class="hidden">
+        <div class="preview-card">
+          <div id="icon-preview" class="icon-box">K</div>
+          <div class="preview-meta">
+            <div id="page-url-text" class="preview-url">正在读取当前标签页...</div>
+            <span id="icon-source-tag" class="preview-badge">L2 扩展缓存</span>
+          </div>
+        </div>
+
+        <form id="capture-form">
+          <div class="field">
+            <div class="label-row">
+              <label for="title-input">标题</label>
+            </div>
+            <input id="title-input" type="text" placeholder="网站名称" required />
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="group-select">目标分组</label>
+            </div>
+            <select id="group-select"></select>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="env-label-input">环境标签</label>
+              <span class="optional-tag">可选 · 如 内网 / 生产 / 测试</span>
+            </div>
+            <div class="env-row">
+              <input id="env-label-input" type="text" placeholder="留空则直接作为普通书签" />
+              <select id="env-tone-select" aria-label="环境色系">
+                <option value="amber">琥珀</option>
+                <option value="emerald">翡翠</option>
+                <option value="cyan">青蓝</option>
+                <option value="indigo">靛蓝</option>
+                <option value="violet">紫罗兰</option>
+                <option value="slate">石墨</option>
+              </select>
+            </div>
+          </div>
+
+          <button id="submit-btn" type="submit" class="btn btn-primary">一键收藏并实时同步</button>
+        </form>
+
+        <div id="capture-feedback" class="feedback"></div>
+
+        <div class="footer-link">
+          <span id="server-host-label">-</span>
+          <button id="toggle-config-btn" type="button" class="text-btn">修改地址</button>
+        </div>
+      </div>
+
+      <!-- Unauthenticated / Server URL setup view -->
+      <div id="setup-view" class="hidden">
+        <div class="auth-card">
+          <p id="setup-desc" class="auth-desc">
+            请先配置并打开你的 ktab 新标签页登录一次，登录态将自动同步到扩展，无需二次登录。
+          </p>
+
+          <form id="popup-config-form">
+            <div class="field">
+              <div class="label-row">
+                <label for="popup-url-input">ktab 访问地址</label>
+              </div>
+              <input
+                id="popup-url-input"
+                type="url"
+                placeholder="https://tab.yourdomain.com 或 http://localhost:5178"
+                autocomplete="off"
+              />
+            </div>
+
+            <button type="submit" class="btn btn-primary">保存地址并打开登录页</button>
+            <button id="open-ktab-btn" type="button" class="btn btn-ghost">打开 ktab 新标签页</button>
+            <button id="back-capture-btn" type="button" class="btn btn-ghost hidden">
+              返回收藏面板
+            </button>
+          </form>
+
+          <div id="setup-feedback" class="feedback"></div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

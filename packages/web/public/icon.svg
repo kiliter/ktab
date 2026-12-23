@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ktab-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF9"/>
+      <stop offset="56%" stop-color="#FAF5EB"/>
+      <stop offset="100%" stop-color="#F1E4CC"/>
+    </linearGradient>
+    <linearGradient id="ktab-gold" x1="28" y1="26" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6E29F"/>
+      <stop offset="52%" stop-color="#C89E42"/>
+      <stop offset="100%" stop-color="#8C6620"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#ktab-bg)" stroke="#C89E42" stroke-opacity="0.55" stroke-width="2"/>
+  <rect x="13" y="12" width="10" height="40" rx="3.4" fill="#171512"/>
+  <path d="M27.5 30.8L44.2 12.8C45.1 11.8 46.5 11.7 47.6 12.5L50.8 14.8C51.9 15.6 52.1 17.2 51.1 18.3L35.7 34.8L27.5 30.8Z" fill="#3F3930"/>
+  <path d="M30.8 32.4L39.1 28.9L51.3 46.8C52.1 48.1 51.7 49.8 50.4 50.6L46.1 52.8C44.8 53.5 43.2 53.1 42.4 51.8L30.8 32.4Z" fill="url(#ktab-gold)"/>
+</svg>

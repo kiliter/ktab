@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "ktab",
+  "version": "1.0.0",
+  "description": "极简光学新标签页与一键收藏扩展 — 连接自托管 ktab 实例，0ms 防白屏，支持 Passkey/Bitwarden 与内网图标抓取。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": [
+    "favicon",
+    "activeTab",
+    "tabs",
+    "contextMenus",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "收藏当前页到 ktab",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
+  }
+}

@@ -1,0 +1,1137 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-23T17:07:24.899Z",
+  "count": 116,
+  "icons": [
+    {
+      "slug": "1panel",
+      "name": "1panel",
+      "file": "1panel.svg",
+      "path": "/brand-icons/1panel.svg",
+      "format": "svg",
+      "sizeBytes": 1182,
+      "domains": []
+    },
+    {
+      "slug": "adguard-home",
+      "name": "Adguard-home",
+      "file": "adguard-home.svg",
+      "path": "/brand-icons/adguard-home.svg",
+      "format": "svg",
+      "sizeBytes": 672,
+      "domains": []
+    },
+    {
+      "slug": "alist",
+      "name": "Alist",
+      "file": "alist.svg",
+      "path": "/brand-icons/alist.svg",
+      "format": "svg",
+      "sizeBytes": 1769,
+      "domains": []
+    },
+    {
+      "slug": "aliyun",
+      "name": "Aliyun",
+      "file": "aliyun.svg",
+      "path": "/brand-icons/aliyun.svg",
+      "format": "svg",
+      "sizeBytes": 562,
+      "domains": []
+    },
+    {
+      "slug": "aliyundrive",
+      "name": "Aliyundrive",
+      "file": "aliyundrive.ico",
+      "path": "/brand-icons/aliyundrive.ico",
+      "format": "ico",
+      "sizeBytes": 16958,
+      "domains": []
+    },
+    {
+      "slug": "apifox",
+      "name": "Apifox",
+      "file": "apifox.png",
+      "path": "/brand-icons/apifox.png",
+      "format": "png",
+      "sizeBytes": 3041,
+      "domains": []
+    },
+    {
+      "slug": "aria2",
+      "name": "Aria2",
+      "file": "aria2.png",
+      "path": "/brand-icons/aria2.png",
+      "format": "png",
+      "sizeBytes": 13030,
+      "domains": []
+    },
+    {
+      "slug": "audiobookshelf",
+      "name": "Audiobookshelf",
+      "file": "audiobookshelf.svg",
+      "path": "/brand-icons/audiobookshelf.svg",
+      "format": "svg",
+      "sizeBytes": 1775,
+      "domains": []
+    },
+    {
+      "slug": "aws",
+      "name": "Aws",
+      "file": "aws.svg",
+      "path": "/brand-icons/aws.svg",
+      "format": "svg",
+      "sizeBytes": 2952,
+      "domains": []
+    },
+    {
+      "slug": "baidu",
+      "name": "百度",
+      "file": "baidu.svg",
+      "path": "/brand-icons/baidu.svg",
+      "format": "svg",
+      "sizeBytes": 1406,
+      "domains": [
+        "baidu.com",
+        "www.baidu.com"
+      ]
+    },
+    {
+      "slug": "baidu-netdisk",
+      "name": "Baidu-netdisk",
+      "file": "baidu-netdisk.png",
+      "path": "/brand-icons/baidu-netdisk.png",
+      "format": "png",
+      "sizeBytes": 1463,
+      "domains": []
+    },
+    {
+      "slug": "bilibili",
+      "name": "哔哩哔哩",
+      "file": "bilibili.svg",
+      "path": "/brand-icons/bilibili.svg",
+      "format": "svg",
+      "sizeBytes": 3875,
+      "domains": [
+        "bilibili.com",
+        "www.bilibili.com"
+      ]
+    },
+    {
+      "slug": "bitwarden",
+      "name": "Bitwarden",
+      "file": "bitwarden.svg",
+      "path": "/brand-icons/bitwarden.svg",
+      "format": "svg",
+      "sizeBytes": 397,
+      "domains": []
+    },
+    {
+      "slug": "canva",
+      "name": "Canva",
+      "file": "canva.png",
+      "path": "/brand-icons/canva.png",
+      "format": "png",
+      "sizeBytes": 89910,
+      "domains": []
+    },
+    {
+      "slug": "casaos",
+      "name": "Casaos",
+      "file": "casaos.svg",
+      "path": "/brand-icons/casaos.svg",
+      "format": "svg",
+      "sizeBytes": 611,
+      "domains": []
+    },
+    {
+      "slug": "chatgpt",
+      "name": "ChatGPT",
+      "file": "chatgpt.svg",
+      "path": "/brand-icons/chatgpt.svg",
+      "format": "svg",
+      "sizeBytes": 972,
+      "domains": [
+        "chatgpt.com",
+        "chat.openai.com",
+        "openai.com"
+      ]
+    },
+    {
+      "slug": "chrome",
+      "name": "Chrome",
+      "file": "chrome.svg",
+      "path": "/brand-icons/chrome.svg",
+      "format": "svg",
+      "sizeBytes": 1761,
+      "domains": [
+        "chrome.google.com",
+        "chromewebstore.google.com"
+      ]
+    },
+    {
+      "slug": "clash",
+      "name": "Clash",
+      "file": "clash.png",
+      "path": "/brand-icons/clash.png",
+      "format": "png",
+      "sizeBytes": 13721,
+      "domains": []
+    },
+    {
+      "slug": "claude",
+      "name": "Claude",
+      "file": "claude.svg",
+      "path": "/brand-icons/claude.svg",
+      "format": "svg",
+      "sizeBytes": 4095,
+      "domains": [
+        "claude.ai",
+        "anthropic.com"
+      ]
+    },
+    {
+      "slug": "cloudflare",
+      "name": "Cloudflare",
+      "file": "cloudflare.svg",
+      "path": "/brand-icons/cloudflare.svg",
+      "format": "svg",
+      "sizeBytes": 1216,
+      "domains": [
+        "cloudflare.com",
+        "dash.cloudflare.com"
+      ]
+    },
+    {
+      "slug": "cloudreve",
+      "name": "Cloudreve",
+      "file": "cloudreve.svg",
+      "path": "/brand-icons/cloudreve.svg",
+      "format": "svg",
+      "sizeBytes": 132929,
+      "domains": []
+    },
+    {
+      "slug": "confluence",
+      "name": "Confluence",
+      "file": "confluence.svg",
+      "path": "/brand-icons/confluence.svg",
+      "format": "svg",
+      "sizeBytes": 1324,
+      "domains": [
+        "atlassian.net/wiki",
+        "confluence"
+      ]
+    },
+    {
+      "slug": "deepseek",
+      "name": "Deepseek",
+      "file": "deepseek.svg",
+      "path": "/brand-icons/deepseek.svg",
+      "format": "svg",
+      "sizeBytes": 2560,
+      "domains": []
+    },
+    {
+      "slug": "dify",
+      "name": "Dify",
+      "file": "dify.png",
+      "path": "/brand-icons/dify.png",
+      "format": "png",
+      "sizeBytes": 2209,
+      "domains": []
+    },
+    {
+      "slug": "dingtalk",
+      "name": "Dingtalk",
+      "file": "dingtalk.png",
+      "path": "/brand-icons/dingtalk.png",
+      "format": "png",
+      "sizeBytes": 1370,
+      "domains": []
+    },
+    {
+      "slug": "discord",
+      "name": "Discord",
+      "file": "discord.svg",
+      "path": "/brand-icons/discord.svg",
+      "format": "svg",
+      "sizeBytes": 779,
+      "domains": []
+    },
+    {
+      "slug": "docker",
+      "name": "Docker",
+      "file": "docker.svg",
+      "path": "/brand-icons/docker.svg",
+      "format": "svg",
+      "sizeBytes": 512,
+      "domains": [
+        "docker.com",
+        "hub.docker.com"
+      ]
+    },
+    {
+      "slug": "douban",
+      "name": "Douban",
+      "file": "douban.svg",
+      "path": "/brand-icons/douban.svg",
+      "format": "svg",
+      "sizeBytes": 325,
+      "domains": []
+    },
+    {
+      "slug": "douyin",
+      "name": "Douyin",
+      "file": "douyin.svg",
+      "path": "/brand-icons/douyin.svg",
+      "format": "svg",
+      "sizeBytes": 1366,
+      "domains": []
+    },
+    {
+      "slug": "dribbble",
+      "name": "Dribbble",
+      "file": "dribbble.svg",
+      "path": "/brand-icons/dribbble.svg",
+      "format": "svg",
+      "sizeBytes": 999,
+      "domains": [
+        "dribbble.com"
+      ]
+    },
+    {
+      "slug": "emby",
+      "name": "Emby",
+      "file": "emby.svg",
+      "path": "/brand-icons/emby.svg",
+      "format": "svg",
+      "sizeBytes": 345,
+      "domains": []
+    },
+    {
+      "slug": "excalidraw",
+      "name": "Excalidraw",
+      "file": "excalidraw.svg",
+      "path": "/brand-icons/excalidraw.svg",
+      "format": "svg",
+      "sizeBytes": 4012,
+      "domains": [
+        "excalidraw.com"
+      ]
+    },
+    {
+      "slug": "feishu",
+      "name": "飞书",
+      "file": "feishu.svg",
+      "path": "/brand-icons/feishu.svg",
+      "format": "svg",
+      "sizeBytes": 4614,
+      "domains": [
+        "feishu.cn",
+        "larksuite.com"
+      ]
+    },
+    {
+      "slug": "figma",
+      "name": "Figma",
+      "file": "figma.svg",
+      "path": "/brand-icons/figma.svg",
+      "format": "svg",
+      "sizeBytes": 759,
+      "domains": [
+        "figma.com",
+        "www.figma.com"
+      ]
+    },
+    {
+      "slug": "gemini",
+      "name": "Gemini",
+      "file": "gemini.svg",
+      "path": "/brand-icons/gemini.svg",
+      "format": "svg",
+      "sizeBytes": 8712,
+      "domains": []
+    },
+    {
+      "slug": "gitea",
+      "name": "Gitea",
+      "file": "gitea.svg",
+      "path": "/brand-icons/gitea.svg",
+      "format": "svg",
+      "sizeBytes": 2174,
+      "domains": []
+    },
+    {
+      "slug": "gitee",
+      "name": "Gitee",
+      "file": "gitee.svg",
+      "path": "/brand-icons/gitee.svg",
+      "format": "svg",
+      "sizeBytes": 696,
+      "domains": []
+    },
+    {
+      "slug": "github",
+      "name": "GitHub",
+      "file": "github.svg",
+      "path": "/brand-icons/github.svg",
+      "format": "svg",
+      "sizeBytes": 822,
+      "domains": [
+        "github.com"
+      ]
+    },
+    {
+      "slug": "gitlab",
+      "name": "GitLab",
+      "file": "gitlab.svg",
+      "path": "/brand-icons/gitlab.svg",
+      "format": "svg",
+      "sizeBytes": 1020,
+      "domains": [
+        "gitlab.com"
+      ]
+    },
+    {
+      "slug": "gmail",
+      "name": "Gmail",
+      "file": "gmail.svg",
+      "path": "/brand-icons/gmail.svg",
+      "format": "svg",
+      "sizeBytes": 535,
+      "domains": []
+    },
+    {
+      "slug": "google",
+      "name": "Google",
+      "file": "google.svg",
+      "path": "/brand-icons/google.svg",
+      "format": "svg",
+      "sizeBytes": 817,
+      "domains": [
+        "google.com",
+        "www.google.com"
+      ]
+    },
+    {
+      "slug": "google-drive",
+      "name": "Google-drive",
+      "file": "google-drive.svg",
+      "path": "/brand-icons/google-drive.svg",
+      "format": "svg",
+      "sizeBytes": 800,
+      "domains": []
+    },
+    {
+      "slug": "grafana",
+      "name": "Grafana",
+      "file": "grafana.svg",
+      "path": "/brand-icons/grafana.svg",
+      "format": "svg",
+      "sizeBytes": 4233,
+      "domains": [
+        "grafana.com"
+      ]
+    },
+    {
+      "slug": "grok",
+      "name": "Grok",
+      "file": "grok.svg",
+      "path": "/brand-icons/grok.svg",
+      "format": "svg",
+      "sizeBytes": 964,
+      "domains": []
+    },
+    {
+      "slug": "hacker-news",
+      "name": "Hacker-news",
+      "file": "hacker-news.svg",
+      "path": "/brand-icons/hacker-news.svg",
+      "format": "svg",
+      "sizeBytes": 325,
+      "domains": []
+    },
+    {
+      "slug": "home-assistant",
+      "name": "Home-assistant",
+      "file": "home-assistant.svg",
+      "path": "/brand-icons/home-assistant.svg",
+      "format": "svg",
+      "sizeBytes": 879,
+      "domains": []
+    },
+    {
+      "slug": "huggingface",
+      "name": "Huggingface",
+      "file": "huggingface.svg",
+      "path": "/brand-icons/huggingface.svg",
+      "format": "svg",
+      "sizeBytes": 18681,
+      "domains": []
+    },
+    {
+      "slug": "immich",
+      "name": "Immich",
+      "file": "immich.svg",
+      "path": "/brand-icons/immich.svg",
+      "format": "svg",
+      "sizeBytes": 1172,
+      "domains": []
+    },
+    {
+      "slug": "jd",
+      "name": "Jd",
+      "file": "jd.ico",
+      "path": "/brand-icons/jd.ico",
+      "format": "ico",
+      "sizeBytes": 2817,
+      "domains": []
+    },
+    {
+      "slug": "jellyfin",
+      "name": "Jellyfin",
+      "file": "jellyfin.svg",
+      "path": "/brand-icons/jellyfin.svg",
+      "format": "svg",
+      "sizeBytes": 896,
+      "domains": []
+    },
+    {
+      "slug": "jenkins",
+      "name": "Jenkins",
+      "file": "jenkins.svg",
+      "path": "/brand-icons/jenkins.svg",
+      "format": "svg",
+      "sizeBytes": 16163,
+      "domains": [
+        "jenkins.io"
+      ]
+    },
+    {
+      "slug": "jetbrains",
+      "name": "Jetbrains",
+      "file": "jetbrains.svg",
+      "path": "/brand-icons/jetbrains.svg",
+      "format": "svg",
+      "sizeBytes": 703,
+      "domains": []
+    },
+    {
+      "slug": "jira",
+      "name": "Jira",
+      "file": "jira.svg",
+      "path": "/brand-icons/jira.svg",
+      "format": "svg",
+      "sizeBytes": 1038,
+      "domains": [
+        "atlassian.net",
+        "jira"
+      ]
+    },
+    {
+      "slug": "juejin",
+      "name": "Juejin",
+      "file": "juejin.svg",
+      "path": "/brand-icons/juejin.svg",
+      "format": "svg",
+      "sizeBytes": 369,
+      "domains": []
+    },
+    {
+      "slug": "kimi",
+      "name": "Kimi",
+      "file": "kimi.ico",
+      "path": "/brand-icons/kimi.ico",
+      "format": "ico",
+      "sizeBytes": 16958,
+      "domains": []
+    },
+    {
+      "slug": "kubernetes",
+      "name": "Kubernetes",
+      "file": "kubernetes.svg",
+      "path": "/brand-icons/kubernetes.svg",
+      "format": "svg",
+      "sizeBytes": 6040,
+      "domains": [
+        "kubernetes.io"
+      ]
+    },
+    {
+      "slug": "linear",
+      "name": "Linear",
+      "file": "linear.svg",
+      "path": "/brand-icons/linear.svg",
+      "format": "svg",
+      "sizeBytes": 1060,
+      "domains": [
+        "linear.app"
+      ]
+    },
+    {
+      "slug": "lucky",
+      "name": "Lucky",
+      "file": "lucky.png",
+      "path": "/brand-icons/lucky.png",
+      "format": "png",
+      "sizeBytes": 10866,
+      "domains": [
+        "lucky666.cn"
+      ]
+    },
+    {
+      "slug": "mdn",
+      "name": "Mdn",
+      "file": "mdn.svg",
+      "path": "/brand-icons/mdn.svg",
+      "format": "svg",
+      "sizeBytes": 248,
+      "domains": []
+    },
+    {
+      "slug": "memos",
+      "name": "Memos",
+      "file": "memos.svg",
+      "path": "/brand-icons/memos.svg",
+      "format": "svg",
+      "sizeBytes": 1695,
+      "domains": []
+    },
+    {
+      "slug": "midjourney",
+      "name": "Midjourney",
+      "file": "midjourney.png",
+      "path": "/brand-icons/midjourney.png",
+      "format": "png",
+      "sizeBytes": 42141,
+      "domains": []
+    },
+    {
+      "slug": "mongodb",
+      "name": "Mongodb",
+      "file": "mongodb.svg",
+      "path": "/brand-icons/mongodb.svg",
+      "format": "svg",
+      "sizeBytes": 710,
+      "domains": []
+    },
+    {
+      "slug": "mysql",
+      "name": "Mysql",
+      "file": "mysql.svg",
+      "path": "/brand-icons/mysql.svg",
+      "format": "svg",
+      "sizeBytes": 5566,
+      "domains": []
+    },
+    {
+      "slug": "navidrome",
+      "name": "Navidrome",
+      "file": "navidrome.svg",
+      "path": "/brand-icons/navidrome.svg",
+      "format": "svg",
+      "sizeBytes": 1141,
+      "domains": []
+    },
+    {
+      "slug": "netease-music",
+      "name": "Netease-music",
+      "file": "netease-music.svg",
+      "path": "/brand-icons/netease-music.svg",
+      "format": "svg",
+      "sizeBytes": 1352,
+      "domains": []
+    },
+    {
+      "slug": "netflix",
+      "name": "Netflix",
+      "file": "netflix.svg",
+      "path": "/brand-icons/netflix.svg",
+      "format": "svg",
+      "sizeBytes": 3354,
+      "domains": []
+    },
+    {
+      "slug": "nextcloud",
+      "name": "Nextcloud",
+      "file": "nextcloud.svg",
+      "path": "/brand-icons/nextcloud.svg",
+      "format": "svg",
+      "sizeBytes": 739,
+      "domains": []
+    },
+    {
+      "slug": "nginx",
+      "name": "Nginx",
+      "file": "nginx.svg",
+      "path": "/brand-icons/nginx.svg",
+      "format": "svg",
+      "sizeBytes": 877,
+      "domains": [
+        "nginx.org",
+        "nginx.com"
+      ]
+    },
+    {
+      "slug": "nginx-proxy-manager",
+      "name": "Nginx-proxy-manager",
+      "file": "nginx-proxy-manager.svg",
+      "path": "/brand-icons/nginx-proxy-manager.svg",
+      "format": "svg",
+      "sizeBytes": 9130,
+      "domains": []
+    },
+    {
+      "slug": "notion",
+      "name": "Notion",
+      "file": "notion.svg",
+      "path": "/brand-icons/notion.svg",
+      "format": "svg",
+      "sizeBytes": 1141,
+      "domains": [
+        "notion.so",
+        "notion.site"
+      ]
+    },
+    {
+      "slug": "npm",
+      "name": "Npm",
+      "file": "npm.svg",
+      "path": "/brand-icons/npm.svg",
+      "format": "svg",
+      "sizeBytes": 455,
+      "domains": []
+    },
+    {
+      "slug": "obsidian",
+      "name": "Obsidian",
+      "file": "obsidian.svg",
+      "path": "/brand-icons/obsidian.svg",
+      "format": "svg",
+      "sizeBytes": 4806,
+      "domains": []
+    },
+    {
+      "slug": "ollama",
+      "name": "Ollama",
+      "file": "ollama.svg",
+      "path": "/brand-icons/ollama.svg",
+      "format": "svg",
+      "sizeBytes": 8811,
+      "domains": []
+    },
+    {
+      "slug": "open-webui",
+      "name": "Open-webui",
+      "file": "open-webui.svg",
+      "path": "/brand-icons/open-webui.svg",
+      "format": "svg",
+      "sizeBytes": 293,
+      "domains": []
+    },
+    {
+      "slug": "openwrt",
+      "name": "Openwrt",
+      "file": "openwrt.svg",
+      "path": "/brand-icons/openwrt.svg",
+      "format": "svg",
+      "sizeBytes": 1288,
+      "domains": []
+    },
+    {
+      "slug": "paperless-ngx",
+      "name": "Paperless-ngx",
+      "file": "paperless-ngx.svg",
+      "path": "/brand-icons/paperless-ngx.svg",
+      "format": "svg",
+      "sizeBytes": 629,
+      "domains": []
+    },
+    {
+      "slug": "perplexity",
+      "name": "Perplexity",
+      "file": "perplexity.svg",
+      "path": "/brand-icons/perplexity.svg",
+      "format": "svg",
+      "sizeBytes": 603,
+      "domains": []
+    },
+    {
+      "slug": "plex",
+      "name": "Plex",
+      "file": "plex.svg",
+      "path": "/brand-icons/plex.svg",
+      "format": "svg",
+      "sizeBytes": 191,
+      "domains": []
+    },
+    {
+      "slug": "pocketbase",
+      "name": "PocketBase",
+      "file": "pocketbase.svg",
+      "path": "/brand-icons/pocketbase.svg",
+      "format": "svg",
+      "sizeBytes": 1714,
+      "domains": [
+        "pocketbase.io"
+      ]
+    },
+    {
+      "slug": "portainer",
+      "name": "Portainer",
+      "file": "portainer.svg",
+      "path": "/brand-icons/portainer.svg",
+      "format": "svg",
+      "sizeBytes": 675,
+      "domains": [
+        "portainer.io"
+      ]
+    },
+    {
+      "slug": "postgresql",
+      "name": "Postgresql",
+      "file": "postgresql.svg",
+      "path": "/brand-icons/postgresql.svg",
+      "format": "svg",
+      "sizeBytes": 2888,
+      "domains": []
+    },
+    {
+      "slug": "postman",
+      "name": "Postman",
+      "file": "postman.svg",
+      "path": "/brand-icons/postman.svg",
+      "format": "svg",
+      "sizeBytes": 1383,
+      "domains": []
+    },
+    {
+      "slug": "prometheus",
+      "name": "Prometheus",
+      "file": "prometheus.svg",
+      "path": "/brand-icons/prometheus.svg",
+      "format": "svg",
+      "sizeBytes": 764,
+      "domains": []
+    },
+    {
+      "slug": "proxmox",
+      "name": "Proxmox",
+      "file": "proxmox.svg",
+      "path": "/brand-icons/proxmox.svg",
+      "format": "svg",
+      "sizeBytes": 1196,
+      "domains": []
+    },
+    {
+      "slug": "qbittorrent",
+      "name": "Qbittorrent",
+      "file": "qbittorrent.svg",
+      "path": "/brand-icons/qbittorrent.svg",
+      "format": "svg",
+      "sizeBytes": 1549,
+      "domains": []
+    },
+    {
+      "slug": "qinglong",
+      "name": "Qinglong",
+      "file": "qinglong.svg",
+      "path": "/brand-icons/qinglong.svg",
+      "format": "svg",
+      "sizeBytes": 48257,
+      "domains": []
+    },
+    {
+      "slug": "raycast",
+      "name": "Raycast",
+      "file": "raycast.png",
+      "path": "/brand-icons/raycast.png",
+      "format": "png",
+      "sizeBytes": 18876,
+      "domains": [
+        "raycast.com"
+      ]
+    },
+    {
+      "slug": "reddit",
+      "name": "Reddit",
+      "file": "reddit.svg",
+      "path": "/brand-icons/reddit.svg",
+      "format": "svg",
+      "sizeBytes": 973,
+      "domains": []
+    },
+    {
+      "slug": "redis",
+      "name": "Redis",
+      "file": "redis.svg",
+      "path": "/brand-icons/redis.svg",
+      "format": "svg",
+      "sizeBytes": 731,
+      "domains": [
+        "redis.io"
+      ]
+    },
+    {
+      "slug": "sentry",
+      "name": "Sentry",
+      "file": "sentry.svg",
+      "path": "/brand-icons/sentry.svg",
+      "format": "svg",
+      "sizeBytes": 933,
+      "domains": []
+    },
+    {
+      "slug": "siyuan",
+      "name": "Siyuan",
+      "file": "siyuan.svg",
+      "path": "/brand-icons/siyuan.svg",
+      "format": "svg",
+      "sizeBytes": 432,
+      "domains": []
+    },
+    {
+      "slug": "slack",
+      "name": "Slack",
+      "file": "slack.svg",
+      "path": "/brand-icons/slack.svg",
+      "format": "svg",
+      "sizeBytes": 968,
+      "domains": [
+        "slack.com",
+        "app.slack.com"
+      ]
+    },
+    {
+      "slug": "spotify",
+      "name": "Spotify",
+      "file": "spotify.svg",
+      "path": "/brand-icons/spotify.svg",
+      "format": "svg",
+      "sizeBytes": 1231,
+      "domains": [
+        "spotify.com",
+        "open.spotify.com"
+      ]
+    },
+    {
+      "slug": "stackoverflow",
+      "name": "Stackoverflow",
+      "file": "stackoverflow.svg",
+      "path": "/brand-icons/stackoverflow.svg",
+      "format": "svg",
+      "sizeBytes": 456,
+      "domains": []
+    },
+    {
+      "slug": "steam",
+      "name": "Steam",
+      "file": "steam.svg",
+      "path": "/brand-icons/steam.svg",
+      "format": "svg",
+      "sizeBytes": 1537,
+      "domains": []
+    },
+    {
+      "slug": "supabase",
+      "name": "Supabase",
+      "file": "supabase.svg",
+      "path": "/brand-icons/supabase.svg",
+      "format": "svg",
+      "sizeBytes": 972,
+      "domains": []
+    },
+    {
+      "slug": "synology",
+      "name": "Synology",
+      "file": "synology.svg",
+      "path": "/brand-icons/synology.svg",
+      "format": "svg",
+      "sizeBytes": 2571,
+      "domains": [
+        "synology.com",
+        "quickconnect.to"
+      ]
+    },
+    {
+      "slug": "tailscale",
+      "name": "Tailscale",
+      "file": "tailscale.svg",
+      "path": "/brand-icons/tailscale.svg",
+      "format": "svg",
+      "sizeBytes": 1185,
+      "domains": []
+    },
+    {
+      "slug": "taobao",
+      "name": "Taobao",
+      "file": "taobao.svg",
+      "path": "/brand-icons/taobao.svg",
+      "format": "svg",
+      "sizeBytes": 4399,
+      "domains": []
+    },
+    {
+      "slug": "telegram",
+      "name": "Telegram",
+      "file": "telegram.svg",
+      "path": "/brand-icons/telegram.svg",
+      "format": "svg",
+      "sizeBytes": 1007,
+      "domains": []
+    },
+    {
+      "slug": "tencent-cloud",
+      "name": "Tencent-cloud",
+      "file": "tencent-cloud.ico",
+      "path": "/brand-icons/tencent-cloud.ico",
+      "format": "ico",
+      "sizeBytes": 949,
+      "domains": []
+    },
+    {
+      "slug": "transmission",
+      "name": "Transmission",
+      "file": "transmission.svg",
+      "path": "/brand-icons/transmission.svg",
+      "format": "svg",
+      "sizeBytes": 7954,
+      "domains": []
+    },
+    {
+      "slug": "truenas",
+      "name": "Truenas",
+      "file": "truenas.svg",
+      "path": "/brand-icons/truenas.svg",
+      "format": "svg",
+      "sizeBytes": 465,
+      "domains": []
+    },
+    {
+      "slug": "twitch",
+      "name": "Twitch",
+      "file": "twitch.svg",
+      "path": "/brand-icons/twitch.svg",
+      "format": "svg",
+      "sizeBytes": 599,
+      "domains": []
+    },
+    {
+      "slug": "unraid",
+      "name": "Unraid",
+      "file": "unraid.svg",
+      "path": "/brand-icons/unraid.svg",
+      "format": "svg",
+      "sizeBytes": 624,
+      "domains": []
+    },
+    {
+      "slug": "uptime-kuma",
+      "name": "Uptime-kuma",
+      "file": "uptime-kuma.svg",
+      "path": "/brand-icons/uptime-kuma.svg",
+      "format": "svg",
+      "sizeBytes": 630,
+      "domains": []
+    },
+    {
+      "slug": "v2ex",
+      "name": "V2ex",
+      "file": "v2ex.png",
+      "path": "/brand-icons/v2ex.png",
+      "format": "png",
+      "sizeBytes": 13257,
+      "domains": []
+    },
+    {
+      "slug": "vercel",
+      "name": "Vercel",
+      "file": "vercel.svg",
+      "path": "/brand-icons/vercel.svg",
+      "format": "svg",
+      "sizeBytes": 135,
+      "domains": [
+        "vercel.com"
+      ]
+    },
+    {
+      "slug": "vscode",
+      "name": "VS Code",
+      "file": "vscode.svg",
+      "path": "/brand-icons/vscode.svg",
+      "format": "svg",
+      "sizeBytes": 2289,
+      "domains": [
+        "code.visualstudio.com",
+        "vscode.dev"
+      ]
+    },
+    {
+      "slug": "wechat",
+      "name": "Wechat",
+      "file": "wechat.svg",
+      "path": "/brand-icons/wechat.svg",
+      "format": "svg",
+      "sizeBytes": 1345,
+      "domains": []
+    },
+    {
+      "slug": "weibo",
+      "name": "Weibo",
+      "file": "weibo.svg",
+      "path": "/brand-icons/weibo.svg",
+      "format": "svg",
+      "sizeBytes": 1508,
+      "domains": []
+    },
+    {
+      "slug": "x",
+      "name": "X",
+      "file": "x.svg",
+      "path": "/brand-icons/x.svg",
+      "format": "svg",
+      "sizeBytes": 231,
+      "domains": []
+    },
+    {
+      "slug": "xiaohongshu",
+      "name": "Xiaohongshu",
+      "file": "xiaohongshu.svg",
+      "path": "/brand-icons/xiaohongshu.svg",
+      "format": "svg",
+      "sizeBytes": 3599,
+      "domains": []
+    },
+    {
+      "slug": "youtube",
+      "name": "YouTube",
+      "file": "youtube.svg",
+      "path": "/brand-icons/youtube.svg",
+      "format": "svg",
+      "sizeBytes": 479,
+      "domains": [
+        "youtube.com",
+        "youtu.be"
+      ]
+    },
+    {
+      "slug": "yuque",
+      "name": "Yuque",
+      "file": "yuque.svg",
+      "path": "/brand-icons/yuque.svg",
+      "format": "svg",
+      "sizeBytes": 8017,
+      "domains": []
+    },
+    {
+      "slug": "zhihu",
+      "name": "Zhihu",
+      "file": "zhihu.svg",
+      "path": "/brand-icons/zhihu.svg",
+      "format": "svg",
+      "sizeBytes": 933,
+      "domains": []
+    }
+  ]
+}

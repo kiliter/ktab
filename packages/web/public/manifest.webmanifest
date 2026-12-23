@@ -1,0 +1,18 @@
+{
+  "name": "ktab · 私有云新标签页",
+  "short_name": "ktab",
+  "description": "Local-First 私有云新标签页与多环境快捷工作台",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6efe2",
+  "theme_color": "#f6efe2",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

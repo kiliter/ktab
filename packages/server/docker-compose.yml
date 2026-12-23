@@ -1,0 +1,29 @@
+# ktab 单容器 PocketBase 部署编排（不内置 Caddy，配合宿主机 Lucky 反向代理与 HTTPS）
+services:
+  ktab:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PB_VERSION: ${PB_VERSION:-0.25.9}
+    container_name: ktab-pocketbase
+    restart: unless-stopped
+    # 仅绑定本机回环地址，由宿主机 Lucky 反向代理至 127.0.0.1:8090 并托管 HTTPS 证书
+    ports:
+      - "127.0.0.1:${PB_PORT:-8090}:8090"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./pb_data:/pb/pb_data
+      - ./pb_public:/pb/pb_public
+      - ./pb_hooks:/pb/pb_hooks
+      - ./pb_migrations:/pb/pb_migrations
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

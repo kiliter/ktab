@@ -1,0 +1,1124 @@
+@import "tailwindcss";
+
+@property --prism-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+:root {
+  --font-display: "Plus Jakarta Sans", "Inter", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 保留向后兼容的 AppearanceConfig CSS 变量，用于微调珠光暖度与烫金折光层次 */
+  --glass-blur: 5px;
+  --glass-opacity: 0.16;
+  --halo-intensity: 0.34;
+
+  /* 轻奢素白烫金高定材质核心色阶（象牙雪白素纸 + 哑光香槟古铜金 + 菱格暗纹） */
+  --foil-bronze: #8e7347;
+  --foil-gold: #b89a62;
+  --foil-18k: #c7ac78;
+  --foil-champagne: #ddccb0;
+  --foil-24k-flash: #f6ecda;
+  --porcelain-ink: #221f1c;
+  --obsidian-ink: #faf7f0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  color: #221f1c;
+  background-color: #faf8f4;
+  overflow-x: hidden;
+}
+
+#root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tech {
+  font-family: var(--font-mono);
+}
+
+@keyframes prism-spin {
+  to {
+    --prism-angle: 360deg;
+  }
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* =========================================================
+   120FPS 3D KINETIC DIRECTIONAL WAVE GROUP-SWITCH TRANSITION
+   Uses animation-fill-mode: backwards so transform resets to
+   `none` after completion (zero @dnd-kit fixed-block side effects!)
+   ========================================================= */
+@keyframes tile-wave-next {
+  0% {
+    opacity: 0;
+    transform: perspective(760px) translate3d(42px, 18px, 0) scale(0.86) rotateY(-18deg) rotateX(8deg);
+  }
+  68% {
+    opacity: 1;
+    transform: perspective(760px) translate3d(-3px, -3px, 0) scale(1.022) rotateY(2deg) rotateX(-1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(760px) translate3d(0, 0, 0) scale(1) rotateY(0deg) rotateX(0deg);
+  }
+}
+
+@keyframes tile-wave-prev {
+  0% {
+    opacity: 0;
+    transform: perspective(760px) translate3d(-42px, 18px, 0) scale(0.86) rotateY(18deg) rotateX(8deg);
+  }
+  68% {
+    opacity: 1;
+    transform: perspective(760px) translate3d(3px, -3px, 0) scale(1.022) rotateY(-2deg) rotateX(-1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(760px) translate3d(0, 0, 0) scale(1) rotateY(0deg) rotateX(0deg);
+  }
+}
+
+.tile-wave-next {
+  animation: tile-wave-next 440ms cubic-bezier(0.18, 1.08, 0.3, 1) var(--tile-delay, 0ms) backwards;
+}
+
+.tile-wave-prev {
+  animation: tile-wave-prev 440ms cubic-bezier(0.18, 1.08, 0.3, 1) var(--tile-delay, 0ms) backwards;
+}
+
+/* =========================================================
+   60/120FPS PURE-GPU PERSISTENT WALLPAPER POOL & 18K GOLD SWEEP
+   Zero clip-path rasterization, zero mix-blend-mode readback!
+   ========================================================= */
+.wp-pool-layer {
+  will-change: opacity, transform;
+  backface-visibility: hidden;
+  contain: strict;
+  transition:
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes wp-laser-right {
+  0% {
+    transform: translate3d(112vw, 0, 0) skewX(-12deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  80% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(-30vw, 0, 0) skewX(-12deg);
+    opacity: 0;
+  }
+}
+
+@keyframes wp-laser-left {
+  0% {
+    transform: translate3d(-30vw, 0, 0) skewX(-12deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  80% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(112vw, 0, 0) skewX(-12deg);
+    opacity: 0;
+  }
+}
+
+.wp-laser-from-right,
+.wp-laser-from-left {
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(180, 134, 42, 0.14) 34%,
+    rgba(212, 175, 55, 0.36) 47%,
+    rgba(255, 248, 220, 0.72) 50%,
+    rgba(212, 175, 55, 0.28) 54%,
+    transparent 74%
+  );
+}
+
+.wp-laser-from-right {
+  animation: wp-laser-right 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.wp-laser-from-left {
+  animation: wp-laser-left 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-card-enter {
+  animation: card-enter 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* =========================================================
+   SCULPTURAL CLOCK INK (0 idle animation, 0 drop-shadow)
+   ========================================================= */
+.prism-clock-text {
+  color: #221f1c;
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 18px rgba(255, 254, 250, 0.9),
+    0 2px 8px rgba(122, 100, 62, 0.1);
+}
+
+/* Tapered Metallic Champagne-Bronze Hairline Divider (Business Card Style) */
+.gold-hairline-divider {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(184, 154, 98, 0.58) 0%,
+    rgba(208, 186, 144, 0.34) 68%,
+    transparent 100%
+  );
+}
+
+[data-wp-tone="dark"] .gold-hairline-divider,
+.env-hud-dock[data-dark-wp="true"] .gold-hairline-divider {
+  background: linear-gradient(
+    90deg,
+    rgba(212, 188, 138, 0.44) 0%,
+    rgba(212, 188, 138, 0.18) 68%,
+    transparent 100%
+  );
+}
+
+@keyframes diamond-lattice-flow {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(20px, -20px, 0);
+  }
+}
+
+@keyframes tile-foil-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-135%, 0, 0) skewX(-24deg);
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(215%, 0, 0) skewX(-24deg);
+  }
+}
+
+/* Four-Corner Architectural Straight 1px Gold L-Brackets (┌ ┐ └ ┘ — ZERO extra DOM!) */
+.hud-corners {
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+  opacity: 0.82;
+  background-repeat: no-repeat;
+  background-image:
+    linear-gradient(#b3935c, #b3935c),
+    linear-gradient(#b3935c, #b3935c),
+    linear-gradient(#b3935c, #b3935c),
+    linear-gradient(#b3935c, #b3935c),
+    linear-gradient(#b3935c, #b3935c),
+    linear-gradient(#b3935c, #b3935c),
+    linear-gradient(#b3935c, #b3935c),
+    linear-gradient(#b3935c, #b3935c);
+  background-size:
+    7px 1px, 1px 7px,
+    7px 1px, 1px 7px,
+    7px 1px, 1px 7px,
+    7px 1px, 1px 7px;
+  background-position:
+    top left, top left,
+    top right, top right,
+    bottom left, bottom left,
+    bottom right, bottom right;
+  transition:
+    opacity 0.22s ease,
+    inset 0.26s cubic-bezier(0.22, 1.35, 0.36, 1),
+    background-size 0.26s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.tile-hit-zone:hover .tech-tile .hud-corners,
+.env-hud-surface:hover .hud-corners,
+.glass-crystal:hover .hud-corners {
+  opacity: 1;
+  inset: 4px;
+  background-size:
+    11px 1.5px, 1.5px 11px,
+    11px 1.5px, 1.5px 11px,
+    11px 1.5px, 1.5px 11px,
+    11px 1.5px, 1.5px 11px;
+}
+
+[data-wp-tone="dark"] .hud-corners,
+.env-hud-dock[data-dark-wp="true"] .hud-corners {
+  opacity: 0.72;
+  background-image:
+    linear-gradient(#dfc695, #dfc695),
+    linear-gradient(#dfc695, #dfc695),
+    linear-gradient(#dfc695, #dfc695),
+    linear-gradient(#dfc695, #dfc695),
+    linear-gradient(#dfc695, #dfc695),
+    linear-gradient(#dfc695, #dfc695),
+    linear-gradient(#dfc695, #dfc695),
+    linear-gradient(#dfc695, #dfc695);
+}
+
+/* =========================================================
+   ETCHED CRYSTAL GLASS + CHAMPAGNE GOLD FILIGREE SURFACES
+   Fuses high-clarity optical glass with fine 1px gold L-brackets
+   and laser-etched diagonal diamond guilloché watermarks!
+   ========================================================= */
+.glass-popover {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 254, 251, 0.93) 68%,
+    rgba(251, 247, 238, 0.95) 100%
+  );
+  border: 1px solid rgba(196, 172, 126, 0.58);
+  box-shadow:
+    0 20px 44px -14px rgba(88, 68, 36, 0.2),
+    0 4px 14px -4px rgba(108, 88, 52, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Zero-backdrop-filter pearl-crystal surface for large scrollable modals (120fps scrolling!) */
+.glass-modal {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.97) 0%,
+    rgba(255, 254, 251, 0.95) 68%,
+    rgba(251, 247, 238, 0.97) 100%
+  );
+  border: 1px solid rgba(196, 172, 126, 0.62);
+  box-shadow:
+    0 24px 54px -14px rgba(60, 46, 22, 0.26),
+    0 6px 18px -4px rgba(108, 88, 52, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.glass-pill {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(255, 254, 250, 0.64) 56%,
+    rgba(252, 248, 239, 0.72) 100%
+  );
+  border: 1px solid rgba(196, 170, 124, 0.54);
+  box-shadow:
+    0 10px 24px -10px rgba(88, 68, 36, 0.16),
+    0 1px 3px rgba(88, 68, 36, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* Etched Crystal Calendar Card with Right-Edge Diamond Guilloché (0 real-time blur for 120fps!) */
+.glass-crystal {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, min(0.94, calc(var(--glass-opacity) + 0.66))) 0%,
+    rgba(255, 254, 250, min(0.9, calc(var(--glass-opacity) + 0.56))) 58%,
+    rgba(251, 247, 238, min(0.92, calc(var(--glass-opacity) + 0.62))) 100%
+  );
+  border: 1px solid rgba(196, 170, 124, 0.56);
+  box-shadow:
+    0 14px 32px -12px rgba(88, 68, 36, 0.18),
+    0 2px 6px -1px rgba(88, 68, 36, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.glass-crystal::before {
+  content: "";
+  position: absolute;
+  inset: -28px;
+  border-radius: inherit;
+  pointer-events: none;
+  background-size: 20px 20px;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(176, 148, 96, 0.22) calc(50% - 0.6px),
+      rgba(176, 148, 96, 0.22) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(176, 148, 96, 0.22) calc(50% - 0.6px),
+      rgba(176, 148, 96, 0.22) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+  -webkit-mask-image: linear-gradient(112deg, transparent 36%, rgba(0, 0, 0, 0.58) 74%, black 100%);
+  mask-image: linear-gradient(112deg, transparent 36%, rgba(0, 0, 0, 0.58) 74%, black 100%);
+}
+
+.glass-crystal:hover::before {
+  will-change: transform;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(196, 158, 86, 0.36) calc(50% - 0.6px),
+      rgba(196, 158, 86, 0.36) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(196, 158, 86, 0.36) calc(50% - 0.6px),
+      rgba(196, 158, 86, 0.36) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+  animation: diamond-lattice-flow 2.1s linear infinite;
+}
+
+/* =========================================================
+   BESPOKE CRYSTAL & CHAMPAGNE-BRONZE HAIRLINE SEARCH SHELL
+   (0 idle animation; liquid champagne foil activates ONLY on focus!)
+   ========================================================= */
+.prism-search-shell {
+  position: relative;
+  border-radius: 20px;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(202, 178, 132, 0.68) 0%,
+    rgba(255, 255, 255, 0.65) 45%,
+    rgba(176, 148, 96, 0.62) 100%
+  );
+  box-shadow:
+    0 14px 32px -12px rgba(88, 68, 36, 0.18),
+    0 2px 6px -1px rgba(88, 68, 36, 0.07);
+  transition:
+    box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.prism-search-body {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(255, 254, 250, 0.8) 60%,
+    rgba(252, 248, 240, 0.85) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+.prism-search-body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(176, 148, 96, 0.16) 0px,
+      rgba(176, 148, 96, 0.16) 1px,
+      transparent 1px,
+      transparent 15px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(176, 148, 96, 0.16) 0px,
+      rgba(176, 148, 96, 0.16) 1px,
+      transparent 1px,
+      transparent 15px
+    );
+  -webkit-mask-image: linear-gradient(100deg, transparent 62%, rgba(0, 0, 0, 0.55) 86%, black 100%);
+  mask-image: linear-gradient(100deg, transparent 62%, rgba(0, 0, 0, 0.55) 86%, black 100%);
+}
+
+.prism-search-shell::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 21px;
+  background: conic-gradient(
+    from var(--prism-angle),
+    rgba(186, 162, 118, 0.26) 0deg,
+    rgba(186, 162, 118, 0.2) 225deg,
+    rgba(184, 154, 98, 0.85) 278deg,
+    rgba(210, 184, 134, 0.98) 312deg,
+    rgba(248, 240, 222, 1) 336deg,
+    rgba(184, 154, 98, 0.78) 352deg,
+    rgba(186, 162, 118, 0.26) 360deg
+  );
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* Zero-blur radial champagne ambient glow on focus */
+.prism-search-shell::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 30px;
+  background: radial-gradient(
+    ellipse 80% 70% at 50% 50%,
+    rgba(196, 170, 122, 0.18) 0%,
+    rgba(196, 170, 122, 0.07) 54%,
+    transparent 76%
+  );
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.prism-search-shell[data-focused="true"] {
+  transform: translate3d(0, -1.5px, 0) scale(1.005);
+  box-shadow:
+    0 18px 36px -14px rgba(132, 106, 62, 0.22),
+    0 4px 12px -4px rgba(112, 90, 52, 0.1);
+}
+
+.prism-search-shell[data-focused="true"]::before {
+  opacity: 1;
+  animation: prism-spin 3.2s linear infinite;
+}
+
+.prism-search-shell[data-focused="true"]::after {
+  opacity: 1;
+}
+
+/* Stationary Hit-Zone with layout+style containment for fast tab switching */
+.tile-hit-zone {
+  contain: layout style;
+}
+
+/* =========================================================
+   ETCHED OPTICAL CRYSTAL + DIAMOND GUILLOCHÉ + 4-CORNER GOLD TILE
+   Clear luminous crystal glass + precision 1px gold filigree!
+   ========================================================= */
+.tech-tile {
+  position: relative;
+  border-radius: 16px;
+  background:
+    linear-gradient(
+      132deg,
+      rgba(255, 255, 255, 0.42) 0%,
+      rgba(255, 255, 255, 0.08) 26%,
+      rgba(255, 255, 255, 0) 48%,
+      rgba(255, 255, 255, 0.16) 100%
+    ),
+    linear-gradient(
+      152deg,
+      rgba(255, 255, 255, min(0.92, calc(var(--glass-opacity) + 0.56))) 0%,
+      rgba(255, 254, 250, min(0.84, calc(var(--glass-opacity) + 0.42))) 52%,
+      rgba(250, 245, 234, min(0.88, calc(var(--glass-opacity) + 0.48))) 100%
+    );
+  border: 1px solid rgba(194, 168, 120, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 10px 24px -10px rgba(88, 68, 36, 0.16),
+    0 2px 6px -1px rgba(88, 68, 36, 0.06);
+  transition:
+    transform 0.26s cubic-bezier(0.22, 1.35, 0.36, 1),
+    border-color 0.2s ease,
+    box-shadow 0.22s ease,
+    background 0.22s ease;
+}
+
+/* Laser-Etched Diagonal Diamond Guilloché Watermark (matches EnvHudPopover subtle edge-fading glide) */
+.tech-tile::before {
+  content: "";
+  position: absolute;
+  inset: -28px;
+  border-radius: inherit;
+  pointer-events: none;
+  background-size: 20px 20px;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.21) calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.21) calc(50% + 0.55px),
+      transparent calc(50% + 0.55px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.21) calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.21) calc(50% + 0.55px),
+      transparent calc(50% + 0.55px)
+    );
+  -webkit-mask-image: linear-gradient(122deg, transparent 36%, rgba(0, 0, 0, 0.56) 74%, black 100%);
+  mask-image: linear-gradient(122deg, transparent 36%, rgba(0, 0, 0, 0.56) 74%, black 100%);
+  opacity: calc(0.68 + var(--halo-intensity) * 0.7);
+  transition: opacity 0.24s ease;
+}
+
+.tile-hit-zone:hover .tech-tile::before {
+  opacity: 0.95;
+  will-change: transform;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+  animation: diamond-lattice-flow 2.1s linear infinite;
+}
+
+/* Specular champagne-gold diagonal beam sweeping across tile on hover */
+.tile-hover-sheen {
+  position: absolute;
+  inset: -10% -30%;
+  width: 52%;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(224, 194, 132, 0.14) 28%,
+    rgba(255, 252, 240, 0.68) 50%,
+    rgba(214, 180, 112, 0.18) 72%,
+    transparent 100%
+  );
+  transform: translate3d(-135%, 0, 0) skewX(-24deg);
+}
+
+.tile-hit-zone:hover .tech-tile .tile-hover-sheen {
+  animation: tile-foil-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Cursor-Tracked Brushed Champagne-Bronze Foil Rim (active ONLY on hover) */
+.tech-tile::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    165px circle at var(--mx, 50%) var(--my, 50%),
+    #fff7e2 0%,
+    #d6bc88 28%,
+    #b29258 56%,
+    rgba(164, 136, 86, 0.25) 86%,
+    transparent 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: opacity 0.18s ease;
+}
+
+.tile-hit-zone:hover .tech-tile::after {
+  opacity: 1;
+}
+
+.tile-hit-zone:hover .tech-tile {
+  background:
+    radial-gradient(
+      145px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(255, 255, 255, 0.56) 0%,
+      rgba(248, 238, 214, 0.18) 46%,
+      transparent 76%
+    ),
+    linear-gradient(
+      152deg,
+      rgba(255, 255, 255, calc(var(--glass-opacity) + 0.46)) 0%,
+      rgba(255, 254, 250, calc(var(--glass-opacity) + 0.26)) 52%,
+      rgba(250, 244, 230, calc(var(--glass-opacity) + 0.34)) 100%
+    );
+  border-color: rgba(184, 152, 92, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 20px 36px -12px rgba(88, 68, 36, 0.24),
+    0 6px 16px -6px rgba(164, 134, 80, 0.2);
+}
+
+/* Pure GPU transform lift — zero drop-shadow offscreen filter */
+.tech-tile .icon-3d-lift {
+  transition: transform 0.28s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.tile-hit-zone:hover .tech-tile .icon-3d-lift {
+  transform: translate3d(0, -4px, 0) scale(1.14);
+}
+
+@keyframes env-dock-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, var(--dock-origin-y, -8px), 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tether-grow {
+  0% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* =========================================================
+   ETCHED CRYSTAL GLASS + CHAMPAGNE-GOLD MULTI-ENV LAUNCH DOCK
+   Outer .env-hud-dock stays 100% stationary for zero-jitter hover;
+   Inner .env-hud-surface handles 3D tilt, 4-corner brackets & diamond lattice!
+   ========================================================= */
+.env-hud-dock {
+  animation: env-dock-in 110ms cubic-bezier(0.2, 1, 0.3, 1) both;
+}
+
+.env-hud-surface {
+  position: relative;
+  background: linear-gradient(
+    152deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 254, 250, 0.93) 60%,
+    rgba(250, 245, 234, 0.95) 100%
+  );
+  border: 1px solid rgba(194, 168, 120, 0.66);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 20px 42px -12px rgba(88, 68, 36, 0.22),
+    0 4px 14px -4px rgba(154, 128, 78, 0.14);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+/* Right-Edge Laser-Etched Diamond Guilloché Lattice Watermark (animated glide on hover) */
+.env-hud-surface::before {
+  content: "";
+  position: absolute;
+  inset: -28px;
+  border-radius: inherit;
+  pointer-events: none;
+  background-size: 20px 20px;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(176, 146, 92, 0.21) calc(50% - 0.6px),
+      rgba(176, 146, 92, 0.21) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(176, 146, 92, 0.21) calc(50% - 0.6px),
+      rgba(176, 146, 92, 0.21) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+  -webkit-mask-image: linear-gradient(112deg, transparent 36%, rgba(0, 0, 0, 0.58) 74%, black 100%);
+  mask-image: linear-gradient(112deg, transparent 36%, rgba(0, 0, 0, 0.58) 74%, black 100%);
+}
+
+.env-hud-surface:hover::before {
+  will-change: transform;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.65px),
+      rgba(196, 156, 82, 0.38) calc(50% - 0.65px),
+      rgba(196, 156, 82, 0.38) calc(50% + 0.65px),
+      transparent calc(50% + 0.65px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.65px),
+      rgba(196, 156, 82, 0.38) calc(50% - 0.65px),
+      rgba(196, 156, 82, 0.38) calc(50% + 0.65px),
+      transparent calc(50% + 0.65px)
+    );
+  animation: diamond-lattice-flow 2.1s linear infinite;
+}
+
+.env-hud-surface::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    210px circle at var(--mx, 50%) var(--my, 50%),
+    #fff7e2 0%,
+    #d6bc88 28%,
+    #b29258 56%,
+    rgba(164, 136, 86, 0.22) 86%,
+    transparent 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: opacity 0.18s ease;
+}
+
+.env-hud-surface:hover::after {
+  opacity: 1;
+}
+
+.env-hud-dock[data-dark-wp="true"] .env-hud-surface {
+  background: linear-gradient(
+    152deg,
+    rgba(26, 24, 21, 0.8) 0%,
+    rgba(18, 17, 15, 0.7) 62%,
+    rgba(30, 27, 22, 0.76) 100%
+  );
+  border-color: rgba(212, 188, 138, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 234, 0.14),
+    0 24px 52px -12px rgba(0, 0, 0, 0.62),
+    0 6px 18px -6px rgba(154, 128, 78, 0.2);
+}
+
+.env-hud-dock[data-dark-wp="true"] .env-hud-surface::before {
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+}
+
+.env-hud-dock[data-dark-wp="true"] .env-hud-surface:hover::before {
+  will-change: transform;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.32) calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.32) calc(50% + 0.65px),
+      transparent calc(50% + 0.65px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.32) calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.32) calc(50% + 0.65px),
+      transparent calc(50% + 0.65px)
+    );
+}
+
+.env-tether-beam {
+  animation: tether-grow 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Sleek Scrollbar + Optical Top/Bottom Edge Feathering for Layer 2 Grid */
+.ktab-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(160, 132, 82, 0.28) transparent;
+}
+
+.ktab-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ktab-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ktab-scroll::-webkit-scrollbar-thumb {
+  background: rgba(160, 132, 82, 0.24);
+  border-radius: 9999px;
+}
+
+.ktab-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(160, 132, 82, 0.44);
+}
+
+/* =========================================================
+   ADAPTIVE DARK-WALLPAPER SMOKED OBSIDIAN CRYSTAL + CHAMPAGNE GOLD
+   Triggered automatically via data-wp-tone="dark" when the
+   active tab's wallpaper has low perceptual luminance.
+   ========================================================= */
+[data-wp-tone="dark"] .prism-clock-text {
+  color: #fcfaf5;
+  text-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.62),
+    0 1px 4px rgba(0, 0, 0, 0.48);
+}
+
+[data-wp-tone="dark"] .glass-pill {
+  background: linear-gradient(
+    148deg,
+    rgba(26, 24, 21, 0.56) 0%,
+    rgba(18, 17, 15, 0.42) 62%,
+    rgba(30, 27, 22, 0.5) 100%
+  );
+  border-color: rgba(212, 188, 138, 0.36);
+  box-shadow:
+    0 10px 24px -10px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 248, 234, 0.14);
+}
+
+[data-wp-tone="dark"] .glass-crystal {
+  background: linear-gradient(
+    148deg,
+    rgba(26, 24, 21, 0.64) 0%,
+    rgba(18, 17, 15, 0.5) 62%,
+    rgba(30, 27, 22, 0.58) 100%
+  );
+  border-color: rgba(212, 188, 138, 0.38);
+  box-shadow:
+    0 16px 36px -14px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 248, 234, 0.14);
+}
+
+[data-wp-tone="dark"] .glass-crystal::before,
+[data-wp-tone="dark"] .prism-search-body::before,
+[data-wp-tone="dark"] .tech-tile::before {
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% - 0.6px),
+      rgba(218, 194, 144, 0.16) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+}
+
+[data-wp-tone="dark"] .tile-hit-zone:hover .tech-tile::before,
+[data-wp-tone="dark"] .glass-crystal:hover::before {
+  will-change: transform;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.34) calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.34) calc(50% + 0.65px),
+      transparent calc(50% + 0.65px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.34) calc(50% - 0.65px),
+      rgba(236, 210, 154, 0.34) calc(50% + 0.65px),
+      transparent calc(50% + 0.65px)
+    );
+}
+
+[data-wp-tone="dark"] .prism-search-body {
+  background: linear-gradient(
+    150deg,
+    rgba(26, 24, 21, 0.66) 0%,
+    rgba(18, 17, 15, 0.54) 62%,
+    rgba(30, 27, 22, 0.6) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 248, 234, 0.14);
+}
+
+[data-wp-tone="dark"] .tech-tile {
+  background:
+    linear-gradient(
+      132deg,
+      rgba(255, 248, 234, 0.1) 0%,
+      rgba(255, 248, 234, 0.02) 24%,
+      rgba(255, 248, 234, 0) 46%,
+      rgba(218, 194, 144, 0.06) 100%
+    ),
+    linear-gradient(
+      152deg,
+      rgba(26, 24, 21, 0.56) 0%,
+      rgba(18, 17, 15, 0.42) 60%,
+      rgba(30, 27, 22, 0.5) 100%
+    );
+  border-color: rgba(212, 188, 138, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 234, 0.15),
+    0 12px 24px -10px rgba(0, 0, 0, 0.52),
+    0 2px 6px -2px rgba(0, 0, 0, 0.3);
+}
+
+[data-wp-tone="dark"] .tile-hit-zone:hover .tech-tile {
+  background:
+    radial-gradient(
+      145px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(246, 232, 198, 0.16) 0%,
+      rgba(212, 188, 138, 0.05) 46%,
+      transparent 76%
+    ),
+    linear-gradient(
+      152deg,
+      rgba(34, 31, 26, 0.68) 0%,
+      rgba(22, 20, 17, 0.54) 60%,
+      rgba(36, 32, 26, 0.62) 100%
+    );
+  border-color: rgba(224, 200, 150, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 234, 0.2),
+    0 20px 38px -12px rgba(0, 0, 0, 0.62),
+    0 8px 18px -8px rgba(184, 154, 98, 0.22);
+}
+
+[data-wp-tone="dark"] .ktab-scroll {
+  scrollbar-color: rgba(206, 184, 140, 0.3) transparent;
+}
+
+[data-wp-tone="dark"] .ktab-scroll::-webkit-scrollbar-thumb {
+  background: rgba(206, 184, 140, 0.26);
+}
+
+[data-wp-tone="dark"] .ktab-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 190, 142, 0.48);
+}
+
+/* Dedicated DragOverlay crystal gold tile: ZERO transform transition & ZERO backdrop-filter for 0ms lag */
+.drag-overlay-tile {
+  position: relative;
+  border-radius: 16px;
+  background: linear-gradient(
+    152deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(255, 254, 250, 0.9) 60%,
+    rgba(250, 245, 234, 0.93) 100%
+  );
+  border: 1.5px solid rgba(184, 154, 98, 0.84);
+  box-shadow:
+    0 24px 48px -12px rgba(88, 68, 36, 0.26),
+    0 10px 22px -6px rgba(164, 134, 80, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.drag-overlay-tile[data-dark-wp="true"] {
+  background: linear-gradient(
+    152deg,
+    rgba(34, 31, 26, 0.82) 0%,
+    rgba(22, 20, 17, 0.7) 62%,
+    rgba(36, 32, 26, 0.78) 100%
+  );
+  border-color: rgba(214, 190, 142, 0.8);
+  box-shadow:
+    0 26px 50px -12px rgba(0, 0, 0, 0.7),
+    0 10px 22px -6px rgba(184, 154, 98, 0.22),
+    inset 0 1px 0 rgba(255, 248, 234, 0.18);
+}
+
+/* Refined Charcoal & Brushed Champagne-Bronze Primary CTA Button */
+.codex-fast-btn {
+  background: linear-gradient(145deg, #28231d 0%, #1e1a15 100%);
+  color: #f3e6cc;
+  border: 1px solid rgba(196, 170, 122, 0.56);
+  box-shadow:
+    0 6px 16px -6px rgba(42, 34, 22, 0.34),
+    inset 0 1px 0 rgba(244, 230, 200, 0.22);
+}
+
+.codex-fast-btn:hover {
+  background: linear-gradient(145deg, #1d1914 0%, #2d251b 100%);
+  color: #fff8ea;
+  border-color: rgba(212, 186, 136, 0.82);
+  box-shadow:
+    0 10px 22px -6px rgba(130, 104, 60, 0.32),
+    inset 0 1px 0 rgba(248, 238, 214, 0.34);
+}
+
+/* Architectural fine dot-matrix overlay (whisper-light champagne dots) */
+.daylight-grid-pattern {
+  background-image: radial-gradient(rgba(176, 150, 102, 0.14) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 42%, black 15%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 42%, black 15%, transparent 100%);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(164, 136, 86, 0.24);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-enter,
+  .prism-search-shell::before,
+  .prism-search-shell::after {
+    animation: none !important;
+  }
+}

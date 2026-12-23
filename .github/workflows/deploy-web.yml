@@ -1,0 +1,118 @@
+name: Deploy Web PWA & PocketBase Hooks
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "packages/web/**"
+      - "packages/shared/**"
+      - "packages/server/pb_hooks/**"
+      - "packages/server/pb_migrations/**"
+      - "package.json"
+      - "pnpm-workspace.yaml"
+      - "pnpm-lock.yaml"
+  workflow_dispatch:
+    inputs:
+      force_restart:
+        description: "强制同步 pb_hooks / pb_migrations 并重启 PocketBase 容器"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-ktab-web
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    name: Build & Rsync to PocketBase Server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Run @ktab/shared unit tests
+        run: pnpm test
+
+      - name: Build @ktab/shared & @ktab/web
+        run: |
+          pnpm build:shared
+          pnpm build:web
+
+      - name: Detect PocketBase hooks/migrations changes
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "backend_changed=${{ inputs.force_restart }}" >> "$GITHUB_OUTPUT"
+          else
+            if git diff --name-only HEAD~1 HEAD | grep -E '^packages/server/(pb_hooks|pb_migrations)/' > /dev/null; then
+              echo "backend_changed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "backend_changed=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Configure SSH key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          PORT="${DEPLOY_PORT:-22}"
+          ssh-keyscan -p "$PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Rsync Web PWA dist to pb_public (zero container restart)
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          PORT="${DEPLOY_PORT:-22}"
+          ssh -p "$PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_PATH}/pb_public'"
+          rsync -az --delete \
+            -e "ssh -p ${PORT}" \
+            packages/web/dist/ \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/pb_public/"
+
+      - name: Sync pb_hooks & pb_migrations and restart PocketBase (only if changed)
+        if: steps.changes.outputs.backend_changed == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          PORT="${DEPLOY_PORT:-22}"
+          ssh -p "$PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_PATH}/pb_hooks' '${DEPLOY_PATH}/pb_migrations'"
+          rsync -az --delete \
+            -e "ssh -p ${PORT}" \
+            packages/server/pb_hooks/ \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/pb_hooks/"
+          rsync -az --delete \
+            -e "ssh -p ${PORT}" \
+            packages/server/pb_migrations/ \
+            "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/pb_migrations/"
+          ssh -p "$PORT" "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd '${DEPLOY_PATH}' && docker compose restart ktab"

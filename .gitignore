@@ -1,0 +1,27 @@
+# Dependencies & package manager cache
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# PocketBase runtime data & built static public assets
+packages/server/pb_data/
+packages/server/pb_public/
+
+# Cloudflare Worker local state
+.wrangler/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db

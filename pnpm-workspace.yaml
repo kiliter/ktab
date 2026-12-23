@@ -1,0 +1,8 @@
+packages:
+  - "packages/*"
+
+storeDir: .pnpm-store
+verifyDepsBeforeRun: false
+
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,12 @@
+# ktab 海外站点 L3 元数据与 Favicon 抓取兜底 Cloudflare Worker
+# 部署前请设置共享密钥（需与服务端 .env 中的 KTAB_CF_WORKER_SECRET 一致）：
+#   npx wrangler secret put KTAB_CF_WORKER_SECRET
+# 部署命令：
+#   npx wrangler deploy
+
+name = "ktab-meta-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[observability]
+enabled = true
