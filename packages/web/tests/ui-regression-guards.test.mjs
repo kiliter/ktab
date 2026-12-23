@@ -83,6 +83,13 @@ test("BAN-18 & PIT-22 guard: scrollable modals pin header and footer buttons", (
   );
   assert.match(shortcutModal, /header=\{/);
   assert.match(shortcutModal, /footer=\{/);
+  const headerIdx = shortcutModal.indexOf("header={");
+  const footerIdx = shortcutModal.indexOf("footer={");
+  const catalogSearchIdx = shortcutModal.indexOf("setCatalogQuery(e.target.value)");
+  assert.ok(
+    catalogSearchIdx > headerIdx && catalogSearchIdx < footerIdx,
+    "Catalog search bar & category pills must be pinned inside ModalShell header slot"
+  );
 
   const quickCapture = readWebFile("components/QuickCaptureModal.tsx");
   assert.match(quickCapture, /header=\{/);
