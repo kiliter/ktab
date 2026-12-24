@@ -11,6 +11,24 @@
 
 ---
 
+## v1.2.12 —《丝之歌》虹彩流体动态缩放平铺文件夹（支持双向拖入拖出与跨容器实时预占）、磁贴微刻纺锤星芒角升级及全站术语统一（2026-12-24）
+
+- **迭代目标**：引入非传统矩形的桌面平铺式文件夹，融合《空洞骑士：丝之歌》织者骨针花冠与高对比度棱镜虹彩流体特效（默认 `4×4`，支持右下角拖拉动态改变行列尺寸、`@dnd-kit` 桌面混排拖动与双向拖入/拖出实时预占槽），升级全站 `.hud-corners` 为贴合圆角的「微刻纺锤星芒角」，统一单张 Link 与文件夹的半透虚化拖拽视觉，并将全项目 UI 术语统一为 **Link / 分组 / 文件夹**。
+- **核心变更**：
+  - `[shared]` [`packages/shared/src/schema.ts`](../packages/shared/src/schema.ts)：新增 `FolderAccentStyle`、`WorkspaceFolder`、`GridPosition` 类型并在 `AppearanceConfig` 扩展 `folders?: WorkspaceFolder[]` 与 `gridPositions?: Record<string, GridPosition>`（随 `user_settings` 自动本地持久化、BroadcastChannel 与 PocketBase 多端云同步，零数据库迁移）。
+  - `[web/extension]` 新建 [`freeGrid.ts`](../packages/web/src/utils/freeGrid.ts)、[`useFolderActions.ts`](../packages/web/src/hooks/actions/useFolderActions.ts)、[`SilkFolderFrame.tsx`](../packages/web/src/components/SilkFolderFrame.tsx) 与按需懒加载弹窗 [`CreateFolderModal.tsx`](../packages/web/src/components/CreateFolderModal.tsx)，更新 [`types.ts`](../packages/web/src/types.ts)、[`useWorkspaceActions.ts`](../packages/web/src/hooks/useWorkspaceActions.ts)、[`ShortcutCard.tsx`](../packages/web/src/components/ShortcutCard.tsx)、[`App.tsx`](../packages/web/src/App.tsx)、[`ContextMenu.tsx`](../packages/web/src/components/ContextMenu.tsx)、[`ShortcutModal.tsx`](../packages/web/src/components/ShortcutModal.tsx)、[`TopDock.tsx`](../packages/web/src/components/TopDock.tsx)、[`BottomDock.tsx`](../packages/web/src/components/BottomDock.tsx) 与 [`index.css`](../packages/web/src/index.css)：
+    - 全站 `.hud-corners` 升级为纯 GPU Data-URI SVG 微刻同心弧丝 + 尖菱星芒，`.tech-tile::after` 悬停流光同步融入棱镜香槟虹彩；
+    - 桌面主网格升级为**真·自由摆放坐标网格**（`resolveFreeGridLayout` + `computeFreeGridDropUpdate`）：每个 Link 与文件夹严格锚定在独立 `(col, row)` 坐标，支持留白摆爱心等任意图案且永不自动吸紧重排；空闲态 0 额外空槽 DOM，拖拽期通过 `onDragMove` O(1) 计算目标坐标并呈现单节点金色虚线预占框与轻淡对齐点阵，支持空位直落、单格互换、多格智能避让及右键「整理对齐当前桌面」；
+    - `SilkFolderFrame` 使用 `ResizeObserver` 1:1 动态重绘异形织者轮廓、顶冠骨针与四角尖翼，配备与 Link / Env 同源的 120fps `rAF` 3D 物理倾斜晃动、对角香槟金扫光、流动菱格暗纹与游标 24K 镜面聚光；支持 1:1 半透虚化 `DragOverlayFolder` / `DragOverlayTile`、右下角手柄拖拉调整 `1×1`~`6×6` 尺寸、标题双击及铅笔按钮自定义重命名、切核色、`ConfirmDialog` 安全解散；空闲态 0 无限动画、0 `backdrop-filter`；
+    - `CreateFolderModal` 提供自定义文件夹名称输入、6×6 网格拖拽框选尺寸（含单击速选）与 `1×4` / `2×4` / `3×4` / `4×4` / `2×2` / `2×6` 快捷预设按钮；
+    - 全站前端可见术语统一为「Link（原节点/快捷方式）」「分组（原空间分组）」「文件夹（原阵盘）」。
+  - `[test]` [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：新增 `.hud-corners` SVG 弧丝守卫、`.silksong-frame` 虹彩流体与 0 `backdrop-filter` 守卫、`ResizeObserver` 动态缩放与 `ConfirmDialog` 删除守卫单测。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **77/77** 通过：`shared` 38 + `server` 20 + `web` 19）、`pnpm run build`（`shared` / `extension` / `web` 全包 0 错误 0 警告）。
+- **关联文档更新**：[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.2.11 — 扩展新标签页自动弹出独立顶层同源小窗唤起 Bitwarden Passkey、验完穿透存储分区秒关回填（2026-12-24）
 
 - **迭代目标**：解决 Chrome 禁止第三方扩展（Bitwarden / 1Password 插件）向 `chrome-extension://` 新标签页内嵌 `<iframe>` 注入 Content Script 导致无法拉起 Bitwarden Passkey 的问题，实现扩展内点击 Passkey 登录/绑定自动弹出轻量独立顶层同源小窗拉起 Bitwarden、验证成功瞬间穿透三方存储分区回传会话并自动关闭小窗。

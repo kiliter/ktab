@@ -237,76 +237,68 @@ body {
   }
 }
 
-/* Four-Corner Architectural Straight 1px Gold L-Brackets (┌ ┐ └ ┘ — ZERO extra DOM & pure GPU scale expansion!) */
+/* Four-Corner Micro-Engraved Spindle-Faceted Filigree Arcs + Diamond Glints (ZERO extra DOM & pure GPU scale!) */
 .hud-corners {
   position: absolute;
-  inset: 6px;
+  inset: 4px;
   pointer-events: none;
-  opacity: 0.82;
+  opacity: 0.86;
   transform: translateZ(0) scale(1);
   background-repeat: no-repeat;
   background-image:
-    linear-gradient(#b3935c, #b3935c),
-    linear-gradient(#b3935c, #b3935c),
-    linear-gradient(#b3935c, #b3935c),
-    linear-gradient(#b3935c, #b3935c),
-    linear-gradient(#b3935c, #b3935c),
-    linear-gradient(#b3935c, #b3935c),
-    linear-gradient(#b3935c, #b3935c),
-    linear-gradient(#b3935c, #b3935c);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M1.5 14C1.5 6.8 6.8 1.5 14 1.5' fill='none' stroke='%23a58246' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='5.2,5.2 7.4,4 6.2,6.2 4,7.4' fill='%23c99a45'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M16.5 14C16.5 6.8 11.2 1.5 4 1.5' fill='none' stroke='%23a58246' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='12.8,5.2 10.6,4 11.8,6.2 14,7.4' fill='%23c99a45'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M1.5 4C1.5 11.2 6.8 16.5 14 16.5' fill='none' stroke='%23a58246' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='5.2,12.8 7.4,14 6.2,11.8 4,10.6' fill='%23c99a45'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M16.5 4C16.5 11.2 11.2 16.5 4 16.5' fill='none' stroke='%23a58246' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='12.8,12.8 10.6,14 11.8,11.8 14,10.6' fill='%23c99a45'/%3E%3C/svg%3E");
   background-size:
-    7px 1px, 1px 7px,
-    7px 1px, 1px 7px,
-    7px 1px, 1px 7px,
-    7px 1px, 1px 7px;
+    16px 16px,
+    16px 16px,
+    16px 16px,
+    16px 16px;
   background-position:
-    top left, top left,
-    top right, top right,
-    bottom left, bottom left,
-    bottom right, bottom right;
+    top left,
+    top right,
+    bottom left,
+    bottom right;
   transition:
     opacity 0.22s ease,
     transform 0.26s cubic-bezier(0.22, 1.35, 0.36, 1);
 }
 
 .tech-tile .hud-corners {
-  inset: 4.5px;
+  inset: 2.5px;
   background-size:
-    5.5px 1px, 1px 5.5px,
-    5.5px 1px, 1px 5.5px,
-    5.5px 1px, 1px 5.5px,
-    5.5px 1px, 1px 5.5px;
+    15px 15px,
+    15px 15px,
+    15px 15px,
+    15px 15px;
 }
 
 .tile-hit-zone:hover .tech-tile .hud-corners,
 .glass-crystal:hover .hud-corners {
   opacity: 1;
-  transform: translateZ(0) scale(1.036);
+  transform: translateZ(0) scale(1.032);
 }
 
 .env-hud-surface .hud-corners,
 .ktab-bottom-dock .hud-corners {
-  inset: 7px;
+  inset: 4.5px;
 }
 
 .env-hud-surface:hover .hud-corners,
 .ktab-bottom-dock:hover .hud-corners {
   opacity: 1;
-  transform: translateZ(0) scale(1.015);
+  transform: translateZ(0) scale(1.014);
 }
 
 [data-wp-tone="dark"] .hud-corners,
 .env-hud-dock[data-dark-wp="true"] .hud-corners {
-  opacity: 0.72;
+  opacity: 0.78;
   background-image:
-    linear-gradient(#dfc695, #dfc695),
-    linear-gradient(#dfc695, #dfc695),
-    linear-gradient(#dfc695, #dfc695),
-    linear-gradient(#dfc695, #dfc695),
-    linear-gradient(#dfc695, #dfc695),
-    linear-gradient(#dfc695, #dfc695),
-    linear-gradient(#dfc695, #dfc695),
-    linear-gradient(#dfc695, #dfc695);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M1.5 14C1.5 6.8 6.8 1.5 14 1.5' fill='none' stroke='%23dfc695' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='5.2,5.2 7.4,4 6.2,6.2 4,7.4' fill='%23fae4b2'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M16.5 14C16.5 6.8 11.2 1.5 4 1.5' fill='none' stroke='%23dfc695' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='12.8,5.2 10.6,4 11.8,6.2 14,7.4' fill='%23fae4b2'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M1.5 4C1.5 11.2 6.8 16.5 14 16.5' fill='none' stroke='%23dfc695' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='5.2,12.8 7.4,14 6.2,11.8 4,10.6' fill='%23fae4b2'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M16.5 4C16.5 11.2 11.2 16.5 4 16.5' fill='none' stroke='%23dfc695' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpolygon points='12.8,12.8 10.6,14 11.8,11.8 14,10.6' fill='%23fae4b2'/%3E%3C/svg%3E");
 }
 
 /* =========================================================
@@ -650,11 +642,12 @@ body {
 
 .tile-hit-zone:hover .tech-tile .tile-hover-sheen,
 .env-hud-surface:hover .tile-hover-sheen,
-.dock-tile-slot:hover .tile-hover-sheen {
+.dock-tile-slot:hover .tile-hover-sheen,
+.silksong-frame:hover .silksong-veil-clip .tile-hover-sheen {
   animation: tile-foil-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Cursor-Tracked Brushed Champagne-Bronze Foil Rim (active ONLY on hover) */
+/* Cursor-Tracked Iridescent Champagne-Gold Foil Rim (active ONLY on hover) */
 .tech-tile::after {
   content: "";
   position: absolute;
@@ -663,14 +656,16 @@ body {
   padding: 1.5px;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(
-    165px circle at var(--mx, 50%) var(--my, 50%),
-    #fff7e2 0%,
-    #d6bc88 28%,
-    #b29258 56%,
-    rgba(164, 136, 86, 0.25) 86%,
-    transparent 100%
-  );
+  background:
+    radial-gradient(
+      140px circle at var(--mx, 50%) var(--my, 50%),
+      #fff7e2 0%,
+      #d6bc88 30%,
+      rgba(201, 75, 114, 0.58) 54%,
+      rgba(14, 154, 167, 0.55) 78%,
+      transparent 100%
+    ),
+    linear-gradient(135deg, #c27d2e, #c94b72, #6c5ce7, #0e9aa7, #d49b38);
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
     linear-gradient(#fff 0 0);
@@ -1645,6 +1640,348 @@ body {
     0 6px 14px -4px rgba(184, 154, 98, 0.28);
 }
 
+/* =========================================================
+   SILKSONG IRIDESCENT FLUID RESIZABLE WORKSPACE FOLDER FRAME
+   0 backdrop-filter · 0 idle animations (activates ONLY on
+   :hover, [data-drop-over="true"], or [data-resizing="true"])
+   ========================================================= */
+@keyframes silk-fluid-flow {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -1200;
+  }
+}
+
+@keyframes silk-aura-drift {
+  0% {
+    transform: translate3d(-4%, -3%, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(-4%, -3%, 0) rotate(360deg);
+  }
+}
+
+@keyframes silk-crest-pulse {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.25);
+    opacity: 0;
+  }
+}
+
+.silksong-frame {
+  position: relative;
+  user-select: none;
+  --silk-main: #8f6e36;
+  --silk-bright: #b6893b;
+  --silk-soft: rgba(150, 118, 62, 0.36);
+  --silk-ink: #241d15;
+  --silk-meta: rgba(118, 90, 42, 0.88);
+  --silk-veil-rgb: 255, 253, 249;
+  --silk-veil-alpha: 0.44;
+  --silk-core: #a82c2c;
+  --silk-irid-1: #c27d2e;
+  --silk-irid-2: #c94b72;
+  --silk-irid-3: #6c5ce7;
+  --silk-irid-4: #0e9aa7;
+  --silk-irid-5: #d49b38;
+}
+
+[data-wp-tone="dark"] .silksong-frame,
+.silksong-frame[data-wp-tone="dark"] {
+  --silk-main: #dfc48e;
+  --silk-bright: #f7e4b6;
+  --silk-soft: rgba(226, 201, 150, 0.3);
+  --silk-ink: #fbf6ec;
+  --silk-meta: rgba(232, 210, 164, 0.8);
+  --silk-veil-rgb: 18, 16, 15;
+  --silk-veil-alpha: 0.56;
+  --silk-core: #c43636;
+  --silk-irid-1: #f5d284;
+  --silk-irid-2: #f48fb1;
+  --silk-irid-3: #a29bfe;
+  --silk-irid-4: #48dbfb;
+  --silk-irid-5: #ffeaa7;
+}
+
+.silksong-frame[data-accent="pure-gold"] {
+  --silk-core: var(--silk-bright);
+}
+
+.silksong-surface {
+  transition: transform 0.26s cubic-bezier(0.22, 1.35, 0.36, 1);
+  will-change: transform;
+}
+
+.silksong-surface[data-tracking="true"] {
+  transition: none;
+}
+
+/* 文件夹内部对角菱格蚀刻暗纹（空闲 0 动画，悬停与 Link / Env 同款 diamond-lattice-flow 流动） */
+.silksong-veil-clip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-size: 20px 20px;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.19) calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.19) calc(50% + 0.55px),
+      transparent calc(50% + 0.55px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.19) calc(50% - 0.55px),
+      rgba(176, 146, 92, 0.19) calc(50% + 0.55px),
+      transparent calc(50% + 0.55px)
+    );
+  -webkit-mask-image: linear-gradient(124deg, transparent 42%, rgba(0, 0, 0, 0.52) 78%, black 100%);
+  mask-image: linear-gradient(124deg, transparent 42%, rgba(0, 0, 0, 0.52) 78%, black 100%);
+  opacity: calc(0.58 + var(--halo-intensity) * 0.65);
+  transition: opacity 0.24s ease;
+}
+
+[data-wp-tone="dark"] .silksong-veil-clip::before,
+.silksong-frame[data-wp-tone="dark"] .silksong-veil-clip::before {
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.55px),
+      rgba(223, 198, 149, 0.16) calc(50% - 0.55px),
+      rgba(223, 198, 149, 0.16) calc(50% + 0.55px),
+      transparent calc(50% + 0.55px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.55px),
+      rgba(223, 198, 149, 0.16) calc(50% - 0.55px),
+      rgba(223, 198, 149, 0.16) calc(50% + 0.55px),
+      transparent calc(50% + 0.55px)
+    );
+}
+
+.silksong-frame:hover .silksong-veil-clip::before {
+  inset: 0 0 -20px -20px;
+  opacity: 0.94;
+  will-change: transform;
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% - 0.6px),
+      rgba(196, 156, 82, 0.34) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+  animation: diamond-lattice-flow 2.1s linear infinite;
+}
+
+[data-wp-tone="dark"] .silksong-frame:hover .silksong-veil-clip::before,
+.silksong-frame[data-wp-tone="dark"]:hover .silksong-veil-clip::before {
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      rgba(236, 210, 154, 0.3) calc(50% - 0.6px),
+      rgba(236, 210, 154, 0.3) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.6px),
+      rgba(236, 210, 154, 0.3) calc(50% - 0.6px),
+      rgba(236, 210, 154, 0.3) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+}
+
+/* 游标追踪 24K 香槟镜面聚光折射 */
+.silksong-cursor-glow {
+  opacity: 0;
+  transition: opacity 0.24s ease;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 250, 232, 0.38) 0%,
+    rgba(236, 206, 146, 0.14) 44%,
+    transparent 74%
+  );
+}
+
+[data-wp-tone="dark"] .silksong-cursor-glow,
+.silksong-frame[data-wp-tone="dark"] .silksong-cursor-glow {
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 244, 214, 0.16) 0%,
+    rgba(218, 184, 112, 0.07) 44%,
+    transparent 74%
+  );
+}
+
+.silksong-frame:hover .silksong-cursor-glow {
+  opacity: 1;
+}
+
+.silksong-frame .silk-fluid-soft {
+  stroke-dasharray: 230 370;
+  stroke-dashoffset: 0;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.silksong-frame .silk-fluid-core {
+  stroke-dasharray: 185 415;
+  stroke-dashoffset: -40;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.silksong-frame:hover .silk-fluid-soft,
+.silksong-frame[data-drop-over="true"] .silk-fluid-soft,
+.silksong-frame[data-resizing="true"] .silk-fluid-soft {
+  opacity: 0.52;
+  animation: silk-fluid-flow 3.4s linear infinite;
+}
+
+.silksong-frame:hover .silk-fluid-core,
+.silksong-frame[data-drop-over="true"] .silk-fluid-core,
+.silksong-frame[data-resizing="true"] .silk-fluid-core {
+  opacity: 1;
+  animation: silk-fluid-flow 2.4s linear infinite;
+}
+
+.silksong-frame .silk-fluid-veil {
+  opacity: 0;
+  transition: opacity 0.34s ease;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(194, 125, 46, 0.16),
+    rgba(201, 75, 114, 0.14),
+    rgba(108, 92, 231, 0.13),
+    rgba(14, 154, 167, 0.14),
+    rgba(212, 155, 56, 0.16),
+    rgba(194, 125, 46, 0.16)
+  );
+}
+
+.silksong-frame:hover .silk-fluid-veil,
+.silksong-frame[data-drop-over="true"] .silk-fluid-veil,
+.silksong-frame[data-resizing="true"] .silk-fluid-veil {
+  opacity: 0.92;
+  animation: silk-aura-drift 9s linear infinite;
+}
+
+.silksong-frame .silk-wing-tl,
+.silksong-frame .silk-wing-tr,
+.silksong-frame .silk-wing-bl,
+.silksong-frame .silk-wing-br {
+  transition: transform 0.3s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.silksong-frame:hover .silk-wing-tl,
+.silksong-frame[data-drop-over="true"] .silk-wing-tl {
+  transform: translate(-3.5px, -3.5px);
+}
+
+.silksong-frame:hover .silk-wing-tr,
+.silksong-frame[data-drop-over="true"] .silk-wing-tr {
+  transform: translate(3.5px, -3.5px);
+}
+
+.silksong-frame:hover .silk-wing-bl,
+.silksong-frame[data-drop-over="true"] .silk-wing-bl {
+  transform: translate(-3.5px, 3.5px);
+}
+
+.silksong-frame:hover .silk-wing-br,
+.silksong-frame[data-drop-over="true"] .silk-wing-br {
+  transform: translate(3.5px, 3.5px);
+}
+
+.silksong-frame .silk-crest-diamond {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.34s cubic-bezier(0.22, 1.5, 0.36, 1);
+}
+
+.silksong-frame:hover .silk-crest-diamond,
+.silksong-frame[data-drop-over="true"] .silk-crest-diamond {
+  transform: scale(1.2) rotate(90deg);
+}
+
+.silksong-frame .silk-crest-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+
+.silksong-frame:hover .silk-crest-ring,
+.silksong-frame[data-drop-over="true"] .silk-crest-ring {
+  animation: silk-crest-pulse 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.silksong-empty-slot {
+  border: 1px dashed var(--silk-soft);
+  opacity: 0.48;
+  transition:
+    opacity 0.22s ease,
+    border-color 0.22s ease,
+    transform 0.22s ease;
+}
+
+.silksong-frame:hover .silksong-empty-slot,
+.silksong-frame[data-drop-over="true"] .silksong-empty-slot {
+  opacity: 0.86;
+  border-color: var(--silk-bright);
+}
+
+.silksong-empty-slot:hover {
+  opacity: 1;
+  transform: translate3d(0, -1.5px, 0);
+}
+
+/* 自由网格拖拽期 1:1 虚化落点引导槽（仅拖拽期间渲染，空闲态 0 DOM 节点） */
+.free-grid-guide-slot {
+  border: 1px dashed rgba(168, 136, 78, 0.34);
+  background: rgba(255, 253, 248, 0.16);
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    opacity 0.18s ease;
+}
+
+.free-grid-guide-slot[data-active-slot="true"] {
+  border-color: rgba(184, 137, 56, 0.72);
+  background: rgba(250, 240, 215, 0.36);
+}
+
+[data-wp-tone="dark"] .free-grid-guide-slot {
+  border-color: rgba(226, 201, 150, 0.2);
+  background: rgba(22, 20, 17, 0.18);
+}
+
+[data-wp-tone="dark"] .free-grid-guide-slot[data-active-slot="true"] {
+  border-color: rgba(230, 198, 124, 0.65);
+  background: rgba(212, 175, 55, 0.12);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-card-enter,
   .ktab-bottom-dock-wrap,
@@ -1665,7 +2002,16 @@ body {
   .tile-hit-zone:hover .tech-tile::before,
   .env-hud-surface:hover .env-hud-clip::before,
   .ktab-bottom-dock:hover .ktab-bottom-dock-clip::before,
-  .prism-search-shell[data-focused="true"]::before {
+  .prism-search-shell[data-focused="true"]::before,
+  .silksong-frame:hover .silk-fluid-soft,
+  .silksong-frame:hover .silk-fluid-core,
+  .silksong-frame:hover .silk-fluid-veil,
+  .silksong-frame:hover .silk-crest-ring,
+  .silksong-frame:hover .silksong-veil-clip::before,
+  .silksong-frame[data-drop-over="true"] .silk-fluid-soft,
+  .silksong-frame[data-drop-over="true"] .silk-fluid-core,
+  .silksong-frame[data-drop-over="true"] .silk-fluid-veil,
+  .silksong-frame[data-drop-over="true"] .silk-crest-ring {
     animation: none !important;
   }
 }

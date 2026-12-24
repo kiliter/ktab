@@ -85,6 +85,25 @@ export function useBookmarkActions({
     [latestSnapshotRef, setBookmarks, enqueueMutation, broadcastState, pushSyncEvent]
   );
 
+  const handleSetBookmarkSortOrder = useCallback(
+    (bookmarkId: string, nextSortOrder: number) => {
+      const { bookmarks } = latestSnapshotRef.current;
+      const now = Date.now();
+      let movedItem: BookmarkItem | undefined;
+      const updated = bookmarks.map((b) => {
+        if (b.id !== bookmarkId) return b;
+        movedItem = { ...b, sortOrder: nextSortOrder, updatedAtMs: now };
+        return movedItem;
+      });
+      if (!movedItem) return;
+      setBookmarks(updated);
+      enqueueMutation('bookmarks', movedItem.id, 'upsert', movedItem, now);
+      broadcastState({ bookmarks: updated });
+      pushSyncEvent('拖拽排序已更新（分数索引单条同步）', 'local');
+    },
+    [latestSnapshotRef, setBookmarks, enqueueMutation, broadcastState, pushSyncEvent]
+  );
+
   const handleSaveBookmark = useCallback(
     (item: BookmarkItem) => {
       const { bookmarks } = latestSnapshotRef.current;
@@ -219,7 +238,7 @@ export function useBookmarkActions({
       }
       broadcastState({ bookmarks: nextList });
       if (targetGroup) {
-        pushSyncEvent(`已移动节点至「${targetGroup.name}」`, 'sse');
+        pushSyncEvent(`已移动 Link 至「${targetGroup.name}」`, 'sse');
         pushNotice(`已移动到「${targetGroup.name}」`);
       }
     },
@@ -258,8 +277,8 @@ export function useBookmarkActions({
           ? `（含 ${target.environments.length} 个关联环境地址）`
           : '';
       setConfirmDialog({
-        title: `删除节点「${target.title}」？`,
-        description: `确认移除该快捷方式${envHint}吗？删除操作将同步到所有设备。`,
+        title: `删除 Link「${target.title}」？`,
+        description: `确认移除该 Link${envHint}吗？删除操作将同步到所有设备。`,
         confirmText: '确认删除',
         onConfirm: () => {
           handleDeleteBookmark(id);
@@ -273,6 +292,7 @@ export function useBookmarkActions({
   return {
     handleCopyUrl,
     handleReorderBookmarks,
+    handleSetBookmarkSortOrder,
     handleSaveBookmark,
     handleSaveBookmarksBatch,
     handleDuplicateBookmark,

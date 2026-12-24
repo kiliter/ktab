@@ -380,7 +380,7 @@ export const BottomDock: React.FC<Props> = React.memo(
                     isDarkWp ? 'text-[#E5DAC5]' : 'text-[#5C4E3A]'
                   }`}
                 >
-                  右键任意节点选择「固定到 Dock 栏」，或直接拖入此处
+                  右键任意 Link 选择「固定到 Dock 栏」，或直接拖入此处
                 </span>
               </div>
             ) : (
@@ -486,7 +486,7 @@ export const BottomDock: React.FC<Props> = React.memo(
               onMouseEnter={onPrefetchShortcutModal}
               onFocus={onPrefetchShortcutModal}
               onClick={onAddNewNode}
-              title="新增快捷节点"
+              title="新增 Link"
               className={`relative z-20 w-[40px] h-[40px] rounded-[13px] border border-dashed flex items-center justify-center transition-all duration-200 cursor-pointer hover:-translate-y-1 hover:scale-105 shrink-0 ${
                 isDarkWp
                   ? 'border-[#C6AC7A]/45 bg-[#221F1A]/75 hover:bg-[#2C2820] hover:border-[#DFC695] text-[#DFC695]'

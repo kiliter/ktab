@@ -129,7 +129,7 @@ export function useGroupWallpaperActions({
       setActiveGroupId(nextGroup.id);
       enqueueMutation('groups', nextGroup.id, 'upsert', nextGroup, now);
       broadcastState({ groups: nextGroups });
-      pushSyncEvent(`新建空间分组「${name}」`, 'sse');
+      pushSyncEvent(`新建分组「${name}」`, 'sse');
     },
     [latestSnapshotRef, setGroups, setActiveGroupId, enqueueMutation, broadcastState, pushSyncEvent]
   );
@@ -217,7 +217,7 @@ export function useGroupWallpaperActions({
         enqueueMutation('groups', updated.id, 'upsert', updated, now);
       }
       broadcastState({ groups: nextGroups });
-      pushSyncEvent('已调整空间分组排序', 'sse');
+      pushSyncEvent('已调整分组排序', 'sse');
     },
     [latestSnapshotRef, setGroups, enqueueMutation, broadcastState, pushSyncEvent]
   );
@@ -226,7 +226,7 @@ export function useGroupWallpaperActions({
     (id: string) => {
       const { groups, bookmarks, activeGroupId } = latestSnapshotRef.current;
       if (groups.length <= 1) {
-        pushNotice('至少需要保留 1 个空间分组');
+        pushNotice('至少需要保留 1 个分组');
         return;
       }
       const now = Date.now();
@@ -263,7 +263,7 @@ export function useGroupWallpaperActions({
         pushSyncEvent(`已删除分组「${target.name}」`, 'sse');
         pushNotice(
           affectedBookmarks.length > 0 && fallbackGroup
-            ? `已删除「${target.name}」，${affectedBookmarks.length} 个节点已移入「${fallbackGroup.name}」`
+            ? `已删除「${target.name}」，${affectedBookmarks.length} 个 Link 已移入「${fallbackGroup.name}」`
             : `已删除分组「${target.name}」`
         );
       }
@@ -284,7 +284,7 @@ export function useGroupWallpaperActions({
     (id: string) => {
       const { groups, bookmarks } = latestSnapshotRef.current;
       if (groups.length <= 1) {
-        pushNotice('至少需要保留 1 个空间分组');
+        pushNotice('至少需要保留 1 个分组');
         return;
       }
       const target = groups.find((g) => g.id === id);
@@ -297,10 +297,10 @@ export function useGroupWallpaperActions({
       }
 
       setConfirmDialog({
-        title: `删除空间分组「${target.name}」？`,
+        title: `删除分组「${target.name}」？`,
         description:
           movedCount > 0 && fallbackGroup
-            ? `该分组下仍有 ${movedCount} 个快捷节点，删除分组后这些节点不会丢失，会自动迁移到「${fallbackGroup.name}」。`
+            ? `该分组下仍有 ${movedCount} 个 Link，删除分组后这些 Link 不会丢失，会自动迁移到「${fallbackGroup.name}」。`
             : '确认删除该空分组吗？删除后对应的分组壁纸配置也将一并移除。',
         confirmText: '确认删除',
         onConfirm: () => handleDeleteGroup(id),
@@ -439,7 +439,7 @@ export function useGroupWallpaperActions({
       }
 
       if (currentDock.length >= 16) {
-        pushNotice('底部 Dock 栏最多固定 16 个高频节点，请先移除部分图标', 'info', 'Dock');
+        pushNotice('底部 Dock 栏最多固定 16 个高频 Link，请先移除部分图标', 'info', 'Dock');
         return false;
       }
 

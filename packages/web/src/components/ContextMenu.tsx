@@ -7,8 +7,10 @@ import {
   CopyPlus,
   ExternalLink,
   FolderInput,
+  FolderMinus,
   ImageOff,
   ImagePlus,
+  LayoutGrid,
   LogIn,
   Palette,
   Pencil,
@@ -21,7 +23,7 @@ import {
 import { GROUP_ACCENT_PALETTE } from '@ktab/shared';
 import { ENV_TONE_STYLES } from '../data/seedData';
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer';
-import type { BookmarkItem, GroupItem } from '../types';
+import type { BookmarkItem, GroupItem, WorkspaceFolder } from '../types';
 import { BookmarkIcon } from './BookmarkIcon';
 
 export type ContextMenuState =
@@ -49,6 +51,7 @@ interface Props {
   menu: ContextMenuState | null;
   groups: GroupItem[];
   activeGroupId: string;
+  activeGroupFolders: WorkspaceFolder[];
   dockIdSet: ReadonlySet<string>;
   onClose: () => void;
   onLaunch: (title: string, url: string, badge?: string) => void;
@@ -56,6 +59,10 @@ interface Props {
   onEditItem: (item: BookmarkItem) => void;
   onDuplicateItem: (item: BookmarkItem) => void;
   onMoveItemToGroup: (itemId: string, targetGroupId: string) => void;
+  onMoveItemToFolder: (itemId: string, targetFolderId: string) => void;
+  onRemoveItemFromFolder: (itemId: string) => void;
+  onCreateFolder: () => void;
+  onAutoTidyGrid: () => void;
   onDeleteItem: (itemId: string) => void;
   onPinToDock: (itemId: string) => void;
   onUnpinFromDock: (itemId: string) => void;
@@ -79,6 +86,7 @@ export const ContextMenu: React.FC<Props> = ({
   menu,
   groups,
   activeGroupId,
+  activeGroupFolders,
   dockIdSet,
   onClose,
   onLaunch,
@@ -86,6 +94,10 @@ export const ContextMenu: React.FC<Props> = ({
   onEditItem,
   onDuplicateItem,
   onMoveItemToGroup,
+  onMoveItemToFolder,
+  onRemoveItemFromFolder,
+  onCreateFolder,
+  onAutoTidyGrid,
   onDeleteItem,
   onPinToDock,
   onUnpinFromDock,
@@ -106,10 +118,12 @@ export const ContextMenu: React.FC<Props> = ({
 }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [showMoveSub, setShowMoveSub] = useState(false);
+  const [showFolderSub, setShowFolderSub] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 12, top: 12 });
 
   useEffect(() => {
     setShowMoveSub(false);
+    setShowFolderSub(false);
   }, [menu]);
 
   useLayoutEffect(() => {
@@ -125,7 +139,7 @@ export const ContextMenu: React.FC<Props> = ({
     const left = Math.max(12, Math.min(menu.x, window.innerWidth - menuWidth - 12));
     const top = Math.max(12, Math.min(menu.y, window.innerHeight - actualHeight - 12));
     setPos({ left, top });
-  }, [menu, showMoveSub]);
+  }, [menu, showMoveSub, showFolderSub]);
 
   useDismissibleLayer(Boolean(menu), [ref], onClose);
 
@@ -258,7 +272,7 @@ export const ContextMenu: React.FC<Props> = ({
             className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5 text-slate-500" />
-            <span>编辑节点与环境</span>
+            <span>编辑 Link 与环境</span>
           </button>
 
           <button
@@ -272,6 +286,63 @@ export const ContextMenu: React.FC<Props> = ({
             <CopyPlus className="w-3.5 h-3.5 text-slate-500" />
             <span>创建副本</span>
           </button>
+
+          {/* Move to / remove from Silksong folder */}
+          {activeGroupFolders.some((f) => f.bookmarkIds.includes(menu.item.id)) && (
+            <button
+              type="button"
+              onClick={() => {
+                onRemoveItemFromFolder(menu.item.id);
+                onClose();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#6E5120] hover:bg-[#EFE4CF]/75 transition-colors cursor-pointer"
+            >
+              <FolderMinus className="w-3.5 h-3.5 text-[#9A7226]" />
+              <span>移出文件夹回到桌面</span>
+            </button>
+          )}
+
+          {activeGroupFolders.filter((f) => !f.bookmarkIds.includes(menu.item.id)).length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowFolderSub((v) => !v)}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <LayoutGrid className="w-3.5 h-3.5 text-[#9A7226]" />
+                  放入文件夹
+                </span>
+                <ChevronRight
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                    showFolderSub ? 'rotate-90' : ''
+                  }`}
+                />
+              </button>
+              {showFolderSub && (
+                <div className="pl-4 pr-1 py-1 space-y-0.5">
+                  {activeGroupFolders
+                    .filter((f) => !f.bookmarkIds.includes(menu.item.id))
+                    .map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          onMoveItemToFolder(menu.item.id, f.id);
+                          onClose();
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-slate-700 hover:bg-[#FAF4E6] hover:text-[#7A5B22] cursor-pointer"
+                      >
+                        <span className="truncate">{f.title}</span>
+                        <span className="font-mono-tech text-[10px] text-slate-400 shrink-0">
+                          {f.rows}×{f.cols}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Move to group submenu */}
           <div className="relative">
@@ -326,7 +397,7 @@ export const ContextMenu: React.FC<Props> = ({
             className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>删除节点</span>
+            <span>删除 Link</span>
           </button>
         </>
       ) : menu.kind === 'dock' ? (
@@ -409,7 +480,7 @@ export const ContextMenu: React.FC<Props> = ({
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
             >
               <FolderInput className="w-3.5 h-3.5 text-slate-500" />
-              <span>切换到所属空间分组</span>
+              <span>切换到所属分组</span>
             </button>
           )}
 
@@ -434,7 +505,7 @@ export const ContextMenu: React.FC<Props> = ({
             className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5 text-slate-500" />
-            <span>编辑节点与环境</span>
+            <span>编辑 Link 与环境</span>
           </button>
 
           {menu.total > 1 && (
@@ -494,7 +565,7 @@ export const ContextMenu: React.FC<Props> = ({
               </span>
             </div>
             <span className="font-mono-tech text-[10px] text-slate-400 shrink-0">
-              {menu.bookmarkCount} 节点
+              {menu.bookmarkCount} Link
             </span>
           </div>
 
@@ -596,7 +667,7 @@ export const ContextMenu: React.FC<Props> = ({
 
           {menu.total <= 1 ? (
             <div className="px-2.5 py-1.5 text-[11px] text-slate-400 text-center">
-              至少需保留 1 个空间分组
+              至少需保留 1 个分组
             </div>
           ) : (
             <button
@@ -627,7 +698,36 @@ export const ContextMenu: React.FC<Props> = ({
             className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#1C1917] hover:bg-[#EFE4CF]/75 hover:text-[#7A5B22] transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 text-[#9A7226]" />
-            <span>新增快捷节点</span>
+            <span>新增 Link</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onCreateFolder();
+              onClose();
+            }}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-[#6E5120] hover:bg-[#EFE4CF]/75 hover:text-[#4F3914] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <LayoutGrid className="w-3.5 h-3.5 text-[#9A7226]" />
+              <span>新建文件夹</span>
+            </span>
+            <span className="font-mono-tech text-[9.5px] px-1.5 py-[0.5px] rounded-full border border-[#D9C7A3] text-[#8E7347] bg-white/80">
+              网格
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onAutoTidyGrid();
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#3C3326] hover:bg-[#EFE4CF]/75 hover:text-[#7A5B22] transition-colors cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-[#8C6620] opacity-75" />
+            <span>整理对齐当前桌面</span>
           </button>
 
           <button

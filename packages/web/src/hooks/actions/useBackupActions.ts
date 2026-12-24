@@ -271,7 +271,7 @@ export function useBackupActions({
             pushSyncEvent(`已从 ${file.name} 恢复全量备份并写入同步队列`, 'sse', true);
             pushNotice(`已导入备份：${file.name}`);
           } else {
-            pushNotice('备份文件中未检测到有效的分组或节点数据');
+            pushNotice('备份文件中未检测到有效的分组或 Link 数据');
           }
         } catch {
           pushNotice('JSON 文件格式无效');

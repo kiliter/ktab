@@ -19,6 +19,8 @@ interface Props {
   vividHover: boolean;
   wallpaperTone: WallpaperTone;
   isAnyDragging: boolean;
+  /** 自由桌面网格拖拽时由目标坐标渲染唯一金色预占框，原位仅保留轻残影不重复画虚线框 */
+  hideOriginPlaceholder?: boolean;
   onEdit: (item: BookmarkItem) => void;
   onLaunch: (title: string, url: string, badge?: string) => void;
   onTileContextMenu: (e: React.MouseEvent, item: BookmarkItem) => void;
@@ -27,7 +29,7 @@ interface Props {
 const ANIMATE_LAYOUT_CHANGES: AnimateLayoutChanges = (args) =>
   defaultAnimateLayoutChanges({ ...args, wasDragging: true });
 
-/** Pure presentational floating overlay for silky 0ms-lag DragOverlay (zero corner badges/dots) */
+/** 1:1 复刻原版晶透方砖的半透虚化跟随浮层（与文件夹拖拽视觉一致） */
 export const DragOverlayTile: React.FC<{
   item: BookmarkItem;
   compact: boolean;
@@ -36,21 +38,24 @@ export const DragOverlayTile: React.FC<{
   const isDarkWp = wallpaperTone === 'dark';
   return (
     <div
-      style={{ transform: 'rotate(2.2deg) scale(1.06)' }}
-      className="cursor-grabbing select-none flex flex-col items-center text-center"
+      data-wp-tone={wallpaperTone}
+      style={{ transform: 'scale(1.02)' }}
+      className="cursor-grabbing select-none flex flex-col items-center text-center opacity-75"
     >
       <div
-        data-dark-wp={isDarkWp ? 'true' : 'false'}
-        className={`drag-overlay-tile flex items-center justify-center ${
+        className={`tech-tile relative overflow-hidden flex items-center justify-center ${
           compact ? 'w-[50px] h-[50px] rounded-[14px]' : 'w-[58px] h-[58px] rounded-[16px]'
         }`}
       >
-        <BookmarkIcon
-          iconType={item.iconType}
-          iconValue={item.iconValue}
-          accentColor={item.accentColor}
-          size={compact ? 'md' : 'tile'}
-        />
+        <div className="hud-corners" />
+        <div className="relative z-10">
+          <BookmarkIcon
+            iconType={item.iconType}
+            iconValue={item.iconValue}
+            accentColor={item.accentColor}
+            size={compact ? 'md' : 'tile'}
+          />
+        </div>
       </div>
 
       <div
@@ -72,6 +77,7 @@ const ShortcutCardInner: React.FC<Props> = ({
   vividHover,
   wallpaperTone,
   isAnyDragging,
+  hideOriginPlaceholder = false,
   onEdit,
   onLaunch,
   onTileContextMenu,
@@ -307,6 +313,7 @@ const ShortcutCardInner: React.FC<Props> = ({
   return (
     <div
       ref={setCombinedRef}
+      data-ktab-tile="true"
       style={style}
       onMouseEnter={handleCardMouseEnter}
       onMouseMove={handleMouseMove}
@@ -329,7 +336,7 @@ const ShortcutCardInner: React.FC<Props> = ({
         className="cursor-pointer active:cursor-grabbing select-none touch-none flex flex-col items-center text-center"
       >
         <div className="relative">
-          {isDragging && (
+          {isDragging && !hideOriginPlaceholder && (
             <div
               aria-hidden="true"
               className={`absolute inset-0 border-2 border-dashed flex items-center justify-center pointer-events-none ${
@@ -352,7 +359,7 @@ const ShortcutCardInner: React.FC<Props> = ({
               setEnvDockOpen(false);
               onEdit(item);
             }}
-            title="编辑快捷方式与环境"
+            title="编辑 Link 与环境"
             className={`absolute -top-1.5 -right-1.5 z-30 w-4.5 h-4.5 rounded-full border flex items-center justify-center opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 transition-all shadow-xs cursor-pointer ${
               isDarkWp
                 ? 'bg-[#26231D] hover:bg-[#322D23] border-[#C6AC7A]/55 text-[#DFC695] hover:text-white'
@@ -366,7 +373,7 @@ const ShortcutCardInner: React.FC<Props> = ({
             ref={tileRef}
             className={`tech-tile relative overflow-hidden flex items-center justify-center ${
               compact ? 'w-[50px] h-[50px] rounded-[14px]' : 'w-[58px] h-[58px] rounded-[16px]'
-            } ${isDragging ? 'opacity-0 pointer-events-none' : ''}`}
+            } ${isDragging ? 'opacity-20 pointer-events-none' : ''}`}
           >
             <div className="hud-corners" />
             <div className="tile-hover-sheen" />
@@ -384,7 +391,7 @@ const ShortcutCardInner: React.FC<Props> = ({
 
         <div
           className={`mt-1.5 max-w-[92px] px-1 font-display font-semibold text-[11.5px] truncate leading-tight transition-colors ${
-            isDragging ? 'opacity-0' : ''
+            isDragging ? 'opacity-25' : ''
           } ${isDarkWp ? 'tile-label-dark' : 'tile-label-light'}`}
         >
           {item.title}

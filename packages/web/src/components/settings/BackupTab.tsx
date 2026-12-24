@@ -214,7 +214,7 @@ export const BackupTab: React.FC<Props> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     onImportJson(file);
-    setImportFeedback(`已从 ${file.name} 恢复配置与快捷方式`);
+    setImportFeedback(`已从 ${file.name} 恢复配置与 Link`);
     if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
     feedbackTimerRef.current = window.setTimeout(() => {
       feedbackTimerRef.current = null;
@@ -482,7 +482,7 @@ export const BackupTab: React.FC<Props> = ({
           <Download className="w-5 h-5 text-sky-600 mb-2 group-hover:translate-y-0.5 transition-transform" />
           <div className="text-xs font-bold text-slate-900">导出个人 JSON 备份</div>
           <div className="text-[11px] text-slate-500 mt-1">
-            包含当前账号的所有分组、多环境节点、搜索引擎与外观参数
+            包含当前账号的所有分组、多环境 Link、文件夹、搜索引擎与外观参数
           </div>
         </button>
 
@@ -519,7 +519,7 @@ export const BackupTab: React.FC<Props> = ({
           onClick={() =>
             onRequestConfirm({
               title: '重置全部本地数据？',
-              description: '将清空当前浏览器本地缓存的分组、节点、自定义壁纸与外观参数。',
+              description: '将清空当前浏览器本地缓存的分组、Link、文件夹、自定义壁纸与外观参数。',
               confirmText: '确认重置',
               onConfirm: () => {
                 onResetDemo();

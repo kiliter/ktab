@@ -11,7 +11,8 @@
 - **亮壁纸主态（高透晶面 + 蚀刻香槟金丝）**：
   - 晶透基底：`rgba(255, 255, 255, ...)` 多层对角镜面高光渐变（**全站 `0` 个 `backdrop-filter: blur(...)`**），壁纸柔和透出且大弹窗/网格 120fps 零合成卡顿；
   - 极细浅香槟金外框：`1px solid rgba(194, 168, 120, 0.52)` + 顶部晶莹内高光 `inset 0 1px 0 rgba(255, 255, 255, 0.72)`；
-  - 四角直折角压印（`.hud-corners`）：零额外 DOM，纯 CSS 在磁贴、日历与多环境浮层四角绘制 `1px × 7px` 尖锐直角金线 `┌ ┐ └ ┘`（`#B3935C`），悬停仅通过纯 GPU `opacity` + `transform: scale(1.036)` 扩张锁定（零 `inset`/`background-size` Layout+Paint 动画）；
+  - **四隅微刻纺锤星芒角（`.hud-corners`）**：零额外 DOM，纯 CSS Data-URI SVG 在磁贴、日历与浮层四角微刻贴合圆角曲率的香槟金同心弧丝与精微尖菱星芒（亮态 `#a58246`/`#c99a45`，暗态 `#dfc695`/`#fae4b2`），彻底替代与圆角割裂的生硬 `┌ ┐ └ ┘` 直角，悬停仅通过纯 GPU `opacity` + `transform: scale(...)` 扩张锁定；
+  - **《丝之歌》虹彩流体动态缩放阵盘（[`SilkFolderFrame.tsx`](../packages/web/src/components/SilkFolderFrame.tsx)）**：桌面平铺式子分组阵盘，持久化在 `AppearanceConfig.folders` 随 `user_settings` 自动本地持久化与 PocketBase 多端同步；通过 `ResizeObserver` 1:1 像素重绘对称织者轮廓、顶部骨针花冠（支持绯红丝核/纯香槟金切换）、四角锋锐尖翼卷须与双层棱镜虹彩流体光轨（空闲 0 动画，仅悬停/拖入/缩放时激活，0 `backdrop-filter`）；支持右下角丝金手柄实时拖拉改变行列尺寸（`2×1`~`6×6`，默认 `4×4`）、双击标题行内重命名、ConfirmDialog 安全解散（内部书签自动回归桌面），以及 `@dnd-kit` 双向拖入/拖出/阵盘内重排。
   - 悬停流动菱形暗纹（`diamond-lattice-flow`）：空闲态收缩至 `inset: 0` 且零运行动画，仅在 `:hover::before` 扩展至 `-20px` 并挂载 `will-change: transform` 驱动无缝对角流动；
   - 渐隐金线分隔（`.gold-hairline-divider`）与哑光香槟金描边胶囊（`border-[#DDD0B6] text-[#8E7347]`）。
 - **暗壁纸自适应态（`[data-wp-tone="dark"]` · 熏黑琉璃 + 淡香槟金细线）**：

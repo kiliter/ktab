@@ -266,3 +266,46 @@ test("Self-hosted Extension ZIP download & ExtensionGuideModal guard: pinned hea
   assert.equal(/backdrop-blur/.test(popupWin), false, "PasskeyPopupWindow must keep zero backdrop-filter");
   assert.match(popupWin, /relative[\s\S]{0,60}glass-popover\s+hud-corners/, "PasskeyPopupWindow static card must explicitly include relative for .hud-corners");
 });
+
+test("Silksong iridescent resizable folder & spindle-faceted .hud-corners guard: zero backdrop-filter, zero idle animation, drag-in/out & ConfirmDialog delete", () => {
+  const css = readWebFile("index.css");
+  assert.match(css, /\.hud-corners[\s\S]*?data:image\/svg\+xml/, ".hud-corners must use micro-engraved spindle-faceted SVG arcs instead of stiff 90-degree straight brackets");
+  assert.match(css, /\.silksong-frame[\s\S]*?--silk-irid-1:/, ".silksong-frame must define high-contrast iridescent fluid tokens for light & dark wallpapers");
+  assert.match(css, /@keyframes\s+silk-fluid-flow/, ".silksong-frame must animate iridescent fluid border only on hover/drop/resize");
+
+  const folderComp = readWebFile("components/SilkFolderFrame.tsx");
+  assert.match(folderComp, /useSortable/, "SilkFolderFrame must register a @dnd-kit sortable item so folders drag like normal tiles");
+  assert.match(folderComp, /useDroppable/, "SilkFolderFrame must register a @dnd-kit droppable target for drag-in");
+  assert.match(folderComp, /DragOverlayFolder/, "SilkFolderFrame must export DragOverlayFolder for silky folder drag overlay");
+  assert.match(folderComp, /perspective\(860px\)\s*rotateX\(/, "SilkFolderFrame must provide rAF 3D hover tilt matching Link and EnvHudPopover");
+  assert.match(folderComp, /tile-hover-sheen/, "SilkFolderFrame must sweep diagonal champagne-gold sheen on hover");
+  assert.match(folderComp, /ResizeObserver/, "SilkFolderFrame must dynamically redraw 1:1 SVG paths via ResizeObserver");
+  assert.match(folderComp, /handleResizePointerDown/, "SilkFolderFrame must support pointer drag-resize for dynamic cols x rows");
+  assert.equal(/backdrop-blur/.test(folderComp), false, "SilkFolderFrame must keep zero backdrop-filter");
+
+  const folderActions = readWebFile("hooks/actions/useFolderActions.ts");
+  assert.match(folderActions, /setConfirmDialog/, "Deleting a Silksong folder must confirm via ConfirmDialog");
+  assert.equal(/window\.confirm/.test(folderActions), false, "useFolderActions must never use native window.confirm");
+
+  const app = readWebFile("App.tsx");
+  assert.match(app, /SilkFolderFrame/, "App.tsx must render SilkFolderFrame for active group folders");
+  assert.match(app, /resolveFreeGridLayout/, "App.tsx must place Links and folders via free-grid coordinates without forced auto-reflow");
+  assert.match(app, /computeFreeGridDropUpdate/, "App.tsx must support free-position drag drop onto arbitrary empty slots");
+  assert.match(app, /DragOverlayFolder/, "App.tsx must render DragOverlayFolder in DragOverlay when dragging a folder");
+  assert.match(app, /WORKSPACE_ROOT_DROPPABLE_ID/, "App.tsx must support dragging items out of a folder back to desktop");
+
+  const menu = readWebFile("components/ContextMenu.tsx");
+  assert.match(menu, /新建文件夹/);
+  assert.match(menu, /移出文件夹回到桌面/);
+  assert.match(menu, /放入文件夹/);
+
+  const createModal = readWebFile("components/CreateFolderModal.tsx");
+  assert.match(createModal, /ModalShell/, "CreateFolderModal must use ModalShell with pinned header/footer");
+  assert.match(createModal, /header=\{/);
+  assert.match(createModal, /footer=\{/);
+  assert.match(createModal, /1×4/);
+  assert.match(createModal, /2×4/);
+  assert.match(createModal, /3×4/);
+  assert.match(createModal, /setDragAnchor/, "CreateFolderModal must support interactive grid drag-selection");
+  assert.equal(/backdrop-blur/.test(createModal), false, "CreateFolderModal must keep zero backdrop-filter");
+});

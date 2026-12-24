@@ -274,7 +274,7 @@ export const ShortcutModal: React.FC<Props> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanTitle = title.trim() || '未命名节点';
+    const cleanTitle = title.trim() || '未命名 Link';
     const cleanEnvs = multiEnvEnabled
       ? environments.filter((ev) => ev.label.trim() && ev.url.trim())
       : undefined;
@@ -317,7 +317,7 @@ export const ShortcutModal: React.FC<Props> = ({
               />
               <div className="min-w-0">
                 <h2 className="font-display font-bold text-base text-[#1E1B18] truncate">
-                  {editingItem ? '编辑节点与多环境' : '添加快捷节点'}
+                  {editingItem ? '编辑 Link 与多环境' : '添加 Link'}
                 </h2>
                 <p className="text-xs text-[#786852] truncate">
                   {mode === 'catalog'
@@ -361,7 +361,7 @@ export const ShortcutModal: React.FC<Props> = ({
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>自定义节点与多环境</span>
+                  <span>自定义 Link 与多环境</span>
                 </button>
               </div>
 
@@ -469,7 +469,7 @@ export const ShortcutModal: React.FC<Props> = ({
                 className="px-3.5 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                删除节点
+                删除 Link
               </button>
             ) : (
               <div />

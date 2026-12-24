@@ -5,6 +5,8 @@ export type {
   BookmarkRecord,
   CustomSearchEngine,
   DominantTone,
+  FolderAccentStyle,
+  GridPosition,
   GroupItem,
   GroupRecord,
   IconSourceTag,
@@ -19,6 +21,7 @@ export type {
   WallpaperGalleryItem,
   WallpaperPresetId,
   WallpaperRecord,
+  WorkspaceFolder,
 } from '@ktab/shared';
 
 export { PB_COLLECTIONS } from '@ktab/shared';

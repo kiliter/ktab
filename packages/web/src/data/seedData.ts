@@ -62,7 +62,7 @@ export const INITIAL_SEARCH_ENGINES: CustomSearchEngine[] = [
     id: 'baidu',
     name: '百度',
     iconSrc: '/brand-icons/baidu.svg',
-    placeholder: '百度一下，或实时检索工作台所有快捷方式...',
+    placeholder: '百度一下，或实时检索工作台所有 Link...',
     urlTemplate: 'https://www.baidu.com/s?wd=%s',
   },
   {

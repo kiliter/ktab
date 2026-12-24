@@ -113,7 +113,7 @@ export async function ensureValidTargetGroupId(
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) {
-    throw new Error('创建默认分组失败，请先打开 ktab 新标签页初始化空间分组');
+    throw new Error('创建默认分组失败，请先打开 ktab 新标签页初始化分组');
   }
   const createdGroup: SyncedGroup = {
     id: newGroupId,

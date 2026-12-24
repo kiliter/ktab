@@ -16,6 +16,7 @@ import type {
 } from '../types';
 import { useBackupActions } from './actions/useBackupActions';
 import { useBookmarkActions } from './actions/useBookmarkActions';
+import { useFolderActions } from './actions/useFolderActions';
 import { useGroupWallpaperActions } from './actions/useGroupWallpaperActions';
 
 interface Params {
@@ -86,6 +87,17 @@ export function useWorkspaceActions(params: Params) {
     pushNotice: params.pushNotice,
   });
 
+  const folderActions = useFolderActions({
+    latestSnapshotRef: params.latestSnapshotRef,
+    setAppearance: params.setAppearance,
+    setSettingsUpdatedAtMs: params.setSettingsUpdatedAtMs,
+    setConfirmDialog: params.setConfirmDialog,
+    enqueueMutation: params.enqueueMutation,
+    broadcastState: params.broadcastState,
+    pushSyncEvent: params.pushSyncEvent,
+    pushNotice: params.pushNotice,
+  });
+
   const backupActions = useBackupActions({
     latestSnapshotRef: params.latestSnapshotRef,
     setGroups: params.setGroups,
@@ -105,8 +117,9 @@ export function useWorkspaceActions(params: Params) {
     () => ({
       ...bookmarkActions,
       ...groupWallpaperActions,
+      ...folderActions,
       ...backupActions,
     }),
-    [bookmarkActions, groupWallpaperActions, backupActions]
+    [bookmarkActions, groupWallpaperActions, folderActions, backupActions]
   );
 }

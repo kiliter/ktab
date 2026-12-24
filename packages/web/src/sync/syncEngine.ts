@@ -427,7 +427,7 @@ export class KtabSyncEngine {
       const form = new FormData();
       form.set('user', userId);
       form.set('group_id', b.groupId || '');
-      form.set('title', clampText(b.title || '未命名节点', PB_FIELD_LIMITS.title));
+      form.set('title', clampText(b.title || '未命名 Link', PB_FIELD_LIMITS.title));
       form.set('url', clampText(b.url, PB_FIELD_LIMITS.url));
       form.set('environments', JSON.stringify(b.environments ?? []));
       form.set('icon_type', b.iconType || 'brand');
@@ -694,7 +694,7 @@ export class KtabSyncEngine {
           (a, b) => a.sortOrder - b.sortOrder
         );
         this.callbacks.onRemoteStateMerged({ bookmarks: merged }, 'sse');
-        this.callbacks.onLog(`SSE 实时同步节点「${rec.title}」`, 'sse', true);
+        this.callbacks.onLog(`SSE 实时同步 Link「${rec.title}」`, 'sse', true);
       });
 
       await pb.collection(PB_COLLECTIONS.wallpapers).subscribe('*', (e) => {

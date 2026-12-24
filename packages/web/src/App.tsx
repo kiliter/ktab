@@ -7,15 +7,17 @@ import {
   closestCenter,
   defaultDropAnimationSideEffects,
   pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
   type CollisionDetection,
   type DragEndEvent,
+  type DragMoveEvent,
+  type DragOverEvent,
   type DragStartEvent,
   type DropAnimation,
 } from '@dnd-kit/core';
-import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable';
-import { Check, ExternalLink, Plus } from 'lucide-react';
+import { Check, ExternalLink } from 'lucide-react';
 import {
   fetchSystemUpdateStatus,
   readCachedAdminUpdateHint,
@@ -40,6 +42,13 @@ import { GoldParticleCanvas } from './components/GoldParticleCanvas';
 import { HeroClock } from './components/HeroClock';
 import { PrismSearchBar } from './components/PrismSearchBar';
 import { DragOverlayTile, ShortcutCard } from './components/ShortcutCard';
+import {
+  DragOverlayFolder,
+  SilkFolderFrame,
+  parseFolderDroppableId,
+  parseFolderSortableId,
+  toFolderSortableId,
+} from './components/SilkFolderFrame';
 import { TopDock } from './components/TopDock';
 import { isRunningInExtensionHost } from './bridge/extensionBridge';
 import { EMPTY_SECURITY } from './data/seedData';
@@ -51,8 +60,24 @@ import { useWorkspaceActions } from './hooks/useWorkspaceActions';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
 import { useWorkspaceSync } from './hooks/useWorkspaceSync';
 import type { RemoteMergedState } from './sync/syncEngine';
-import type { AuthMethod, BookmarkItem, GroupItem, UserSession } from './types';
+import type {
+  AuthMethod,
+  BookmarkItem,
+  GridPosition,
+  GroupItem,
+  UserSession,
+  WorkspaceFolder,
+} from './types';
 import { isEditableTarget } from './utils/browserIo';
+import {
+  computeFreeGridDropUpdate,
+  resolveFreeGridLayout,
+  type FreeGridItemSpec,
+} from './utils/freeGrid';
+import {
+  clampFolderCols,
+  clampFolderRows,
+} from './hooks/actions/useFolderActions';
 import {
   preloadWallpapers,
   seedWallpaperTones,
@@ -66,6 +91,8 @@ const loadSetupWizardPage = () =>
   import('./components/SetupWizardPage').then((m) => ({ default: m.SetupWizardPage }));
 const loadShortcutModal = () =>
   import('./components/ShortcutModal').then((m) => ({ default: m.ShortcutModal }));
+const loadCreateFolderModal = () =>
+  import('./components/CreateFolderModal').then((m) => ({ default: m.CreateFolderModal }));
 const loadSettingsModal = () =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }));
 const loadQuickCaptureModal = () =>
@@ -78,6 +105,7 @@ const loadExtensionGuideModal = () =>
 const LazyAuthPage = lazy(loadAuthPage);
 const LazySetupWizardPage = lazy(loadSetupWizardPage);
 const LazyShortcutModal = lazy(loadShortcutModal);
+const LazyCreateFolderModal = lazy(loadCreateFolderModal);
 const LazySettingsModal = lazy(loadSettingsModal);
 const LazyQuickCaptureModal = lazy(loadQuickCaptureModal);
 const LazyExtensionGuideModal = lazy(loadExtensionGuideModal);
@@ -106,6 +134,46 @@ const DROP_ANIMATION: DropAnimation = {
       },
     },
   }),
+};
+
+const WORKSPACE_ROOT_DROPPABLE_ID = 'workspace-root-dropzone';
+const FREE_GRID_GAP_X = 10; // gap-x-2.5
+const FREE_GRID_GAP_Y = 16; // gap-y-4
+
+function resolveResponsiveGridCols(configuredCols: number, viewportWidth: number): number {
+  if (viewportWidth >= 1024) return configuredCols || 14;
+  if (viewportWidth >= 768) {
+    if (configuredCols <= 8) return 6;
+    if (configuredCols <= 10) return 8;
+    if (configuredCols <= 12) return 9;
+    if (configuredCols >= 16) return 12;
+    return 11;
+  }
+  if (viewportWidth >= 640) {
+    if (configuredCols <= 8) return 5;
+    if (configuredCols <= 10) return 6;
+    if (configuredCols <= 12) return 7;
+    return 8;
+  }
+  if (configuredCols <= 8) return 3;
+  if (configuredCols <= 12) return 4;
+  return 5;
+}
+
+const WorkspaceRootDropZone: React.FC<{
+  minHeightPx: number;
+  children: React.ReactNode;
+}> = ({ minHeightPx, children }) => {
+  const { setNodeRef } = useDroppable({ id: WORKSPACE_ROOT_DROPPABLE_ID });
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ minHeight: `${minHeightPx}px` }}
+      className="workspace-root-dropzone rounded-2xl"
+    >
+      {children}
+    </div>
+  );
 };
 
 export function App() {
@@ -185,6 +253,7 @@ export function App() {
   const [tabSwitchDir, setTabSwitchDir] = useState<1 | -1>(1);
   const [gridSwitchSeq, setGridSwitchSeq] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<BookmarkItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
@@ -192,6 +261,26 @@ export function App() {
   const inExtensionHost = useMemo(() => isRunningInExtensionHost(), []);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [activeDragFolderSize, setActiveDragFolderSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [dragPreview, setDragPreview] = useState<{
+    bookmarkId: string;
+    targetFolderId: string | null;
+    overEntryId?: string;
+  } | null>(null);
+  const [freeDropTarget, setFreeDropTarget] = useState<{
+    col: number;
+    row: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440
+  );
+  const [overFolderId, setOverFolderId] = useState<string | null>(null);
+  const desktopGridRef = useRef<HTMLDivElement | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [toast, setToast] = useState<NoticeToast | null>(null);
@@ -354,11 +443,170 @@ export function App() {
     [bookmarks, activeGroupId]
   );
 
-  // 稳定化 SortableContext ID 数组引用，防止 Toast / 同步心跳触发全部 ShortcutCard 重渲染
-  const visibleBookmarkIds = useMemo(
-    () => visibleBookmarks.map((b) => b.id),
-    [visibleBookmarks]
+  // 当前空间分组下的《丝之歌》织者阵盘列表
+  const activeGroupFolders = useMemo(
+    () =>
+      (appearance.folders ?? [])
+        .filter((f) => f.groupId === activeGroupId)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [appearance.folders, activeGroupId]
   );
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const effectiveGridCols = useMemo(
+    () => resolveResponsiveGridCols(appearance.gridColumns || 14, viewportWidth),
+    [appearance.gridColumns, viewportWidth]
+  );
+
+  const rowHeightPx = appearance.compactCard ? 82 : 92;
+
+  // 合并「桌面自由书签」与「丝之歌文件夹」的统一网格项类型
+  type DesktopEntry =
+    | { kind: 'bookmark'; id: string; sortOrder: number; item: BookmarkItem }
+    | {
+        kind: 'folder';
+        id: string;
+        folderId: string;
+        sortOrder: number;
+        folder: WorkspaceFolder;
+      };
+
+  // 将当前分组书签按持久态与拖拽期实时跨容器预占状态拆分为「各阵盘内书签」与「桌面混排网格项」
+  const {
+    folderItemsMap,
+    bookmarkToFolderMap,
+    persistedBookmarkToFolderMap,
+    desktopEntries,
+  } = useMemo(() => {
+    const visibleById = new Map<string, BookmarkItem>();
+    for (const bm of visibleBookmarks) visibleById.set(bm.id, bm);
+
+    const assigned = new Set<string>();
+    const byFolder = new Map<string, BookmarkItem[]>();
+    const persistedBmToFolder = new Map<string, string>();
+    const effectiveBmToFolder = new Map<string, string>();
+
+    for (const folder of activeGroupFolders) {
+      const list: BookmarkItem[] = [];
+      for (const bmId of folder.bookmarkIds) {
+        if (assigned.has(bmId)) continue;
+        const hit = visibleById.get(bmId);
+        if (hit) {
+          list.push(hit);
+          assigned.add(bmId);
+          persistedBmToFolder.set(bmId, folder.id);
+          effectiveBmToFolder.set(bmId, folder.id);
+        }
+      }
+      byFolder.set(folder.id, list);
+    }
+
+    const freeList = visibleBookmarks.filter((b) => !assigned.has(b.id));
+    const entries: DesktopEntry[] = [];
+    freeList.forEach((bm, idx) => {
+      entries.push({
+        kind: 'bookmark',
+        id: bm.id,
+        sortOrder: bm.sortOrder ?? (idx + 1) * 1000,
+        item: bm,
+      });
+    });
+    activeGroupFolders.forEach((folder) => {
+      entries.push({
+        kind: 'folder',
+        id: toFolderSortableId(folder.id),
+        folderId: folder.id,
+        sortOrder: folder.sortOrder,
+        folder,
+      });
+    });
+    entries.sort((a, b) => a.sortOrder - b.sortOrder);
+
+    // 拖拽期跨容器实时预占：从阵盘拖出到桌面，或从桌面/另一阵盘拖入目标阵盘时，实时腾出虚线预占槽
+    if (dragPreview) {
+      const movingBm = visibleById.get(dragPreview.bookmarkId);
+      if (movingBm) {
+        const prevFolderId = effectiveBmToFolder.get(movingBm.id) ?? null;
+        if (prevFolderId !== dragPreview.targetFolderId) {
+          // 1. 从旧归属移除
+          if (prevFolderId) {
+            const oldList = byFolder.get(prevFolderId);
+            if (oldList) {
+              byFolder.set(
+                prevFolderId,
+                oldList.filter((b) => b.id !== movingBm.id)
+              );
+            }
+            effectiveBmToFolder.delete(movingBm.id);
+          } else {
+            const oldDesktopIdx = entries.findIndex((e) => e.id === movingBm.id);
+            if (oldDesktopIdx >= 0) entries.splice(oldDesktopIdx, 1);
+          }
+
+          // 2. 插入新归属的预占位置
+          if (dragPreview.targetFolderId === null) {
+            const previewEntry: DesktopEntry = {
+              kind: 'bookmark',
+              id: movingBm.id,
+              sortOrder: movingBm.sortOrder ?? 0,
+              item: movingBm,
+            };
+            const anchorIdx = dragPreview.overEntryId
+              ? entries.findIndex((e) => e.id === dragPreview.overEntryId)
+              : -1;
+            if (anchorIdx >= 0) {
+              entries.splice(anchorIdx, 0, previewEntry);
+            } else {
+              entries.push(previewEntry);
+            }
+          } else {
+            const targetList = [...(byFolder.get(dragPreview.targetFolderId) ?? [])];
+            const anchorIdx = dragPreview.overEntryId
+              ? targetList.findIndex((b) => b.id === dragPreview.overEntryId)
+              : -1;
+            if (anchorIdx >= 0) {
+              targetList.splice(anchorIdx, 0, movingBm);
+            } else {
+              targetList.push(movingBm);
+            }
+            byFolder.set(dragPreview.targetFolderId, targetList);
+            effectiveBmToFolder.set(movingBm.id, dragPreview.targetFolderId);
+          }
+        }
+      }
+    }
+
+    return {
+      folderItemsMap: byFolder,
+      bookmarkToFolderMap: effectiveBmToFolder,
+      persistedBookmarkToFolderMap: persistedBmToFolder,
+      desktopEntries: entries,
+    };
+  }, [visibleBookmarks, activeGroupFolders, dragPreview]);
+
+  // 稳定化桌面条目 ID 列表，并计算自由摆放网格的精确 (col, row, w, h) 坐标表
+  const desktopEntryIds = useMemo(
+    () => desktopEntries.map((entry) => entry.id),
+    [desktopEntries]
+  );
+
+  const freeGridLayout = useMemo(() => {
+    const specs: FreeGridItemSpec[] = desktopEntries.map((entry) =>
+      entry.kind === 'folder'
+        ? {
+            id: entry.id,
+            w: Math.max(1, Math.min(clampFolderCols(entry.folder.cols), effectiveGridCols)),
+            h: clampFolderRows(entry.folder.rows),
+          }
+        : { id: entry.id, w: 1, h: 1 }
+    );
+    return resolveFreeGridLayout(specs, appearance.gridPositions, effectiveGridCols);
+  }, [desktopEntries, appearance.gridPositions, effectiveGridCols]);
 
   const dockItems = useMemo(() => {
     const ids = appearance.dockBookmarkIds;
@@ -376,9 +624,25 @@ export function App() {
   const dockIdSet = useMemo(() => new Set(dockItems.map((b) => b.id)), [dockItems]);
   const [dockPinnedSignal, setDockPinnedSignal] = useState<DockPinnedSignal | null>(null);
 
+  const activeDragFolderId = useMemo(
+    () => (activeDragId ? parseFolderSortableId(activeDragId) : null),
+    [activeDragId]
+  );
+
+  const activeDragFolder = useMemo(
+    () =>
+      activeDragFolderId
+        ? activeGroupFolders.find((f) => f.id === activeDragFolderId) ?? null
+        : null,
+    [activeDragFolderId, activeGroupFolders]
+  );
+
   const activeDragItem = useMemo(
-    () => (activeDragId ? bookmarks.find((b) => b.id === activeDragId) ?? null : null),
-    [activeDragId, bookmarks]
+    () =>
+      activeDragId && !activeDragFolderId
+        ? bookmarks.find((b) => b.id === activeDragId) ?? null
+        : null,
+    [activeDragId, activeDragFolderId, bookmarks]
   );
 
   const pushNotice = useCallback(
@@ -479,6 +743,10 @@ export function App() {
     setModalOpen(true);
   }, []);
 
+  const handleOpenCreateFolderModal = useCallback(() => {
+    setCreateFolderOpen(true);
+  }, []);
+
   const handleTileContextMenu = useCallback((e: React.MouseEvent, bm: BookmarkItem) => {
     setContextMenu({
       kind: 'tile',
@@ -512,38 +780,320 @@ export function App() {
     [actions]
   );
 
-  // 仅当指针真正进入底部 Dock 框内才命中 Dock 投放区，其余网格拖拽严格使用 closestCenter
-  const workspaceCollisionDetection = useCallback<CollisionDetection>((args) => {
-    const pointerCollisions = pointerWithin(args);
-    const dockHit = pointerCollisions.find((c) => c.id === BOTTOM_DOCK_DROPPABLE_ID);
-    if (dockHit) return [dockHit];
-    return closestCenter({
-      ...args,
-      droppableContainers: args.droppableContainers.filter(
-        (c) => c.id !== BOTTOM_DOCK_DROPPABLE_ID
-      ),
-    });
-  }, []);
+  // 碰撞检测双模式（支持真·自由桌面摆放 + 文件夹内排序 + 底部 Dock）：
+  // A) 拖动文件夹本身 -> 命中桌面自由画布，由 onDragMove 实时计算精确 (col, row) 坐标
+  // B) 拖动 Link 卡片 -> ① 底部 Dock -> ② 指针命中的文件夹（含内部精准插队）-> ③ 桌面自由画布
+  const workspaceCollisionDetection = useCallback<CollisionDetection>(
+    (args) => {
+      const activeId = String(args.active.id);
+      if (parseFolderSortableId(activeId) !== null) {
+        const rootContainer = args.droppableContainers.find(
+          (c) => c.id === WORKSPACE_ROOT_DROPPABLE_ID
+        );
+        return rootContainer ? [{ id: rootContainer.id }] : [];
+      }
+
+      const pointerCollisions = pointerWithin(args);
+      const dockHit = pointerCollisions.find((c) => c.id === BOTTOM_DOCK_DROPPABLE_ID);
+      if (dockHit) return [dockHit];
+
+      const folderHit = pointerCollisions.find(
+        (c) => parseFolderDroppableId(String(c.id)) !== null
+      );
+      if (folderHit) {
+        const hitFolderId = parseFolderDroppableId(String(folderHit.id))!;
+        const innerItems = folderItemsMap.get(hitFolderId) ?? [];
+        const innerIds = new Set(innerItems.map((b) => b.id));
+        if (innerIds.size > 0) {
+          const innerContainers = args.droppableContainers.filter((c) =>
+            innerIds.has(String(c.id))
+          );
+          if (innerContainers.length > 0) {
+            const innerHits = closestCenter({
+              ...args,
+              droppableContainers: innerContainers,
+            });
+            if (innerHits.length > 0) return innerHits;
+          }
+        }
+        return [folderHit];
+      }
+
+      const rootContainer = args.droppableContainers.find(
+        (c) => c.id === WORKSPACE_ROOT_DROPPABLE_ID
+      );
+      return rootContainer ? [{ id: rootContainer.id }] : [];
+    },
+    [folderItemsMap]
+  );
+
+  const buildCurrentGridSeedSnapshot = useCallback((): Record<string, GridPosition> => {
+    const snap: Record<string, GridPosition> = {};
+    for (const [id, p] of freeGridLayout.placements.entries()) {
+      snap[id] = { col: p.col, row: p.row };
+    }
+    return snap;
+  }, [freeGridLayout]);
 
   const handleDragStart = useCallback((event: DragStartEvent) => {
-    setActiveDragId(String(event.active.id));
+    const id = String(event.active.id);
+    setActiveDragId(id);
+    setDragPreview(null);
+    setFreeDropTarget(null);
+    const folderId = parseFolderSortableId(id);
+    if (folderId) {
+      const rect = event.active.rect.current.initial;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setActiveDragFolderSize({ width: rect.width, height: rect.height });
+      } else {
+        const el = document.querySelector(`[data-folder-frame-id="${folderId}"]`);
+        const domRect = el?.getBoundingClientRect();
+        setActiveDragFolderSize(
+          domRect ? { width: domRect.width, height: domRect.height } : null
+        );
+      }
+    } else {
+      setActiveDragFolderSize(null);
+    }
+    setOverFolderId(null);
     setContextMenu(null);
   }, []);
 
-  const handleDragCancel = useCallback(() => setActiveDragId(null), []);
+  const handleDragMove = useCallback(
+    (event: DragMoveEvent) => {
+      const activeId = String(event.active.id);
+      const overId = event.over ? String(event.over.id) : null;
+      const draggedFolderId = parseFolderSortableId(activeId);
+
+      // 若悬停在 Dock 或文件夹内部（拖 Link 时），隐藏桌面自由预占框
+      if (!draggedFolderId && overId) {
+        if (
+          overId === BOTTOM_DOCK_DROPPABLE_ID ||
+          parseFolderDroppableId(overId) !== null ||
+          bookmarkToFolderMap.has(overId)
+        ) {
+          setFreeDropTarget((prev) => (prev ? null : prev));
+          return;
+        }
+      }
+
+      const gridEl = desktopGridRef.current;
+      const translated = event.active.rect.current.translated;
+      if (!gridEl || !translated) return;
+
+      const gridRect = gridEl.getBoundingClientRect();
+      if (gridRect.width <= 0) return;
+
+      let movingW = 1;
+      let movingH = 1;
+      if (draggedFolderId) {
+        const folder = activeGroupFolders.find((f) => f.id === draggedFolderId);
+        if (folder) {
+          movingW = Math.max(1, Math.min(clampFolderCols(folder.cols), effectiveGridCols));
+          movingH = clampFolderRows(folder.rows);
+        }
+      }
+
+      const cellW =
+        (gridRect.width - FREE_GRID_GAP_X * Math.max(0, effectiveGridCols - 1)) /
+        effectiveGridCols;
+      const stepX = cellW + FREE_GRID_GAP_X;
+      const stepY = rowHeightPx + FREE_GRID_GAP_Y;
+
+      const anchorX =
+        movingW === 1
+          ? translated.left + translated.width / 2 - cellW / 2
+          : translated.left;
+      const anchorY =
+        movingH === 1
+          ? translated.top + translated.height / 2 - rowHeightPx / 2
+          : translated.top;
+
+      const col = Math.max(
+        0,
+        Math.min(effectiveGridCols - movingW, Math.round((anchorX - gridRect.left) / stepX))
+      );
+      const row = Math.max(0, Math.round((anchorY - gridRect.top) / stepY));
+
+      setFreeDropTarget((prev) =>
+        prev &&
+        prev.col === col &&
+        prev.row === row &&
+        prev.w === movingW &&
+        prev.h === movingH
+          ? prev
+          : { col, row, w: movingW, h: movingH }
+      );
+    },
+    [activeGroupFolders, bookmarkToFolderMap, effectiveGridCols, rowHeightPx]
+  );
+
+  const handleDragOver = useCallback(
+    (event: DragOverEvent) => {
+      const activeId = String(event.active.id);
+      if (parseFolderSortableId(activeId) !== null) {
+        setOverFolderId(null);
+        return;
+      }
+      const overId = event.over ? String(event.over.id) : null;
+      if (!overId) {
+        setOverFolderId(null);
+        return;
+      }
+
+      if (overId === activeId) {
+        setOverFolderId(bookmarkToFolderMap.get(activeId) ?? null);
+        return;
+      }
+
+      if (overId === BOTTOM_DOCK_DROPPABLE_ID) {
+        setOverFolderId(null);
+        setFreeDropTarget(null);
+        return;
+      }
+
+      const currentFolderId = bookmarkToFolderMap.get(activeId) ?? null;
+
+      // A) 悬停在某个文件夹容器或文件夹内某张卡片上 -> 实时在目标文件夹腾出预占槽
+      const directFolderId = parseFolderDroppableId(overId);
+      const targetFolderId = directFolderId ?? bookmarkToFolderMap.get(overId) ?? null;
+      if (targetFolderId) {
+        setOverFolderId(targetFolderId);
+        setFreeDropTarget(null);
+        if (currentFolderId !== targetFolderId) {
+          setDragPreview({
+            bookmarkId: activeId,
+            targetFolderId,
+            overEntryId: directFolderId ? undefined : overId,
+          });
+        }
+        return;
+      }
+
+      // B) 离开文件夹来到自由桌面画布 -> 清除文件夹内预占，由桌面 FreeGridDropGhost 接管精确坐标预占
+      setOverFolderId(null);
+      if (dragPreview && dragPreview.targetFolderId !== null) {
+        setDragPreview(null);
+      }
+    },
+    [bookmarkToFolderMap, dragPreview]
+  );
+
+  const handleDragCancel = useCallback(() => {
+    setActiveDragId(null);
+    setActiveDragFolderSize(null);
+    setDragPreview(null);
+    setFreeDropTarget(null);
+    setOverFolderId(null);
+  }, []);
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       const { active, over } = event;
+      const previewSnapshot = dragPreview;
+      const dropSnapshot = freeDropTarget;
       setActiveDragId(null);
-      if (!over || active.id === over.id) return;
-      if (String(over.id) === BOTTOM_DOCK_DROPPABLE_ID) {
-        handlePinToDockWithFx(String(active.id));
+      setActiveDragFolderSize(null);
+      setDragPreview(null);
+      setFreeDropTarget(null);
+      setOverFolderId(null);
+
+      const activeId = String(active.id);
+      const overId = over ? String(over.id) : null;
+
+      // 0. 拖动的是文件夹本身 -> 精准自由落位到桌面 (col, row)，周围其他图标纹丝不动
+      const draggedFolderId = parseFolderSortableId(activeId);
+      if (draggedFolderId) {
+        if (dropSnapshot) {
+          const seed = buildCurrentGridSeedSnapshot();
+          const updates = computeFreeGridDropUpdate({
+            placements: freeGridLayout.placements,
+            movingId: activeId,
+            movingW: dropSnapshot.w,
+            movingH: dropSnapshot.h,
+            targetCol: dropSnapshot.col,
+            targetRow: dropSnapshot.row,
+            maxCols: effectiveGridCols,
+          });
+          if (updates) {
+            actions.handleCommitGridPositions(updates, seed);
+          }
+        }
         return;
       }
-      actions.handleReorderBookmarks(String(active.id), String(over.id));
+
+      // 1. 拖入底部 Dock
+      if (overId === BOTTOM_DOCK_DROPPABLE_ID) {
+        handlePinToDockWithFx(activeId);
+        return;
+      }
+
+      const persistedSourceFolderId = persistedBookmarkToFolderMap.get(activeId) ?? null;
+
+      // 2. 拖入指定文件夹空白/容器区域
+      const directFolderId = overId ? parseFolderDroppableId(overId) : null;
+      if (directFolderId) {
+        actions.handleMoveBookmarkToFolder(activeId, directFolderId);
+        return;
+      }
+
+      // 3. 拖到某文件夹内卡片上（含落在自己刚腾出的文件夹预占槽上）
+      const targetCardFolderId =
+        (overId ? bookmarkToFolderMap.get(overId) : null) ??
+        (overId === activeId ? previewSnapshot?.targetFolderId ?? null : null);
+      if (targetCardFolderId) {
+        if (overId === activeId) {
+          const list = folderItemsMap.get(targetCardFolderId) ?? [];
+          const selfIdx = list.findIndex((b) => b.id === activeId);
+          const nextSiblingId = selfIdx >= 0 ? list[selfIdx + 1]?.id : undefined;
+          actions.handleMoveBookmarkToFolder(activeId, targetCardFolderId, nextSiblingId);
+        } else if (overId) {
+          actions.handleMoveBookmarkToFolder(activeId, targetCardFolderId, overId);
+        }
+        return;
+      }
+
+      // 4. 落在自由桌面画布的任意坐标 (col, row)（支持留白摆爱心、空位直落、撞单格 Link 互换、从文件夹拖出精准定位）
+      if (dropSnapshot) {
+        const seed = buildCurrentGridSeedSnapshot();
+        const updates = computeFreeGridDropUpdate({
+          placements: freeGridLayout.placements,
+          movingId: activeId,
+          movingW: 1,
+          movingH: 1,
+          targetCol: dropSnapshot.col,
+          targetRow: dropSnapshot.row,
+          maxCols: effectiveGridCols,
+        });
+        if (persistedSourceFolderId) {
+          actions.handleExtractBookmarkToGridPos(
+            activeId,
+            updates ?? { [activeId]: { col: dropSnapshot.col, row: dropSnapshot.row } },
+            seed
+          );
+        } else if (updates) {
+          actions.handleCommitGridPositions(updates, seed);
+        }
+        return;
+      }
+
+      // 兜底：若从文件夹拖出但未产生网格坐标，正常移出到桌面
+      if (persistedSourceFolderId && overId === WORKSPACE_ROOT_DROPPABLE_ID) {
+        actions.handleRemoveBookmarkFromFolder(activeId);
+      }
     },
-    [actions, handlePinToDockWithFx]
+    [
+      actions,
+      bookmarkToFolderMap,
+      buildCurrentGridSeedSnapshot,
+      dragPreview,
+      effectiveGridCols,
+      folderItemsMap,
+      freeDropTarget,
+      freeGridLayout.placements,
+      handlePinToDockWithFx,
+      persistedBookmarkToFolderMap,
+    ]
   );
 
   const performLogout = useCallback(() => {
@@ -568,7 +1118,7 @@ export function App() {
   const requestResetDemo = useCallback(() => {
     setConfirmDialog({
       title: '重置全部本地数据？',
-      description: '将清空当前自定义分组、节点、上传壁纸与外观配置，并恢复到初始默认状态。',
+      description: '将清空当前自定义分组、Link、文件夹、上传壁纸与外观配置，并恢复到初始默认状态。',
       confirmText: '确认重置',
       onConfirm: () => void actions.handleResetDemo(),
     });
@@ -638,16 +1188,11 @@ export function App() {
     [setUserSession, pushSyncEvent, pushNotice]
   );
 
-  const gridClass =
-    appearance.gridColumns === 8
-      ? 'grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8'
-      : appearance.gridColumns === 10
-      ? 'grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10'
-      : appearance.gridColumns === 12
-      ? 'grid-cols-4 sm:grid-cols-7 md:grid-cols-9 lg:grid-cols-12'
-      : appearance.gridColumns === 16
-      ? 'grid-cols-5 sm:grid-cols-8 md:grid-cols-12 lg:grid-cols-16'
-      : 'grid-cols-5 sm:grid-cols-8 md:grid-cols-11 lg:grid-cols-14';
+  const visibleGridRowCount = Math.max(
+    freeGridLayout.totalRows + (activeDragId ? 3 : 0),
+    freeDropTarget ? freeDropTarget.row + freeDropTarget.h + 1 : 0,
+    4
+  );
 
   const bootLoadingPill = (
     <div className="relative z-20 glass-pill rounded-full px-5 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-[#5C4E3A]">
@@ -731,6 +1276,8 @@ export function App() {
       onContextMenu={(e) => {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
+        void loadCreateFolderModal();
+        void loadShortcutModal();
         setContextMenu({ kind: 'canvas', x: e.clientX, y: e.clientY });
       }}
     >
@@ -814,6 +1361,8 @@ export function App() {
         sensors={sensors}
         collisionDetection={workspaceCollisionDetection}
         onDragStart={handleDragStart}
+        onDragMove={handleDragMove}
+        onDragOver={handleDragOver}
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
@@ -823,19 +1372,106 @@ export function App() {
               appearance.showBottomDock ? 'pb-32' : 'pb-24'
             }`}
           >
-            <SortableContext
-              items={visibleBookmarkIds}
-              strategy={rectSortingStrategy}
+            <WorkspaceRootDropZone
+              minHeightPx={
+                Math.max(
+                  freeGridLayout.totalRows + (activeDragId ? 3 : 1),
+                  freeDropTarget ? freeDropTarget.row + freeDropTarget.h + 2 : 0,
+                  5
+                ) *
+                (rowHeightPx + FREE_GRID_GAP_Y)
+              }
             >
               <div
+                ref={desktopGridRef}
                 key={gridSwitchSeq > 0 ? `${activeGroupId}-${gridSwitchSeq}` : 'initial-grid'}
-                className={`grid gap-x-2.5 gap-y-5 ${gridClass}`}
+                data-dragging={activeDragId ? 'true' : 'false'}
+                style={{
+                  gridTemplateColumns: `repeat(${effectiveGridCols}, minmax(0, 1fr))`,
+                  gridTemplateRows: `repeat(${visibleGridRowCount}, ${rowHeightPx}px)`,
+                  gridAutoRows: `${rowHeightPx}px`,
+                }}
+                className="free-grid-canvas grid content-start gap-x-2.5 gap-y-4 rounded-2xl relative"
               >
-                {visibleBookmarks.map((item, idx) => {
-                  const cols = appearance.gridColumns || 14;
-                  const col = idx % cols;
-                  const row = Math.floor(idx / cols);
-                  const waveStep = tabSwitchDir === 1 ? col : Math.max(0, cols - 1 - col);
+                {/* 仅在拖拽期间浮现的 1:1 对齐虚化落点网格（空闲态 0 DOM 节点，清楚提示每一格可摆放位置） */}
+                {activeDragId &&
+                  Array.from({ length: visibleGridRowCount }).map((_, r) =>
+                    Array.from({ length: effectiveGridCols }).map((__, c) => {
+                      const inTarget =
+                        freeDropTarget !== null &&
+                        c >= freeDropTarget.col &&
+                        c < freeDropTarget.col + freeDropTarget.w &&
+                        r >= freeDropTarget.row &&
+                        r < freeDropTarget.row + freeDropTarget.h;
+                      return (
+                        <div
+                          key={`guide-${r}-${c}`}
+                          aria-hidden="true"
+                          style={{
+                            gridColumn: `${c + 1} / span 1`,
+                            gridRow: `${r + 1} / span 1`,
+                          }}
+                          className="pointer-events-none z-0 flex justify-center items-start"
+                        >
+                          <div
+                            data-active-slot={inTarget ? 'true' : 'false'}
+                            className={`free-grid-guide-slot ${
+                              appearance.compactCard
+                                ? 'w-[50px] h-[50px] rounded-[14px]'
+                                : 'w-[58px] h-[58px] rounded-[16px]'
+                            }`}
+                          />
+                        </div>
+                      );
+                    })
+                  )}
+
+                {/* 自由摆放拖拽期单节点金色虚线落地预占框（0 空闲 DOM） */}
+                {activeDragId && freeDropTarget && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      gridColumn: `${freeDropTarget.col + 1} / span ${freeDropTarget.w}`,
+                      gridRow: `${freeDropTarget.row + 1} / span ${freeDropTarget.h}`,
+                    }}
+                    className="pointer-events-none z-20 flex flex-col items-center justify-start"
+                  >
+                    {freeDropTarget.w === 1 && freeDropTarget.h === 1 ? (
+                      <div
+                        className={`border-2 border-dashed flex items-center justify-center ${
+                          appearance.compactCard
+                            ? 'w-[50px] h-[50px] rounded-[14px]'
+                            : 'w-[58px] h-[58px] rounded-[16px]'
+                        } ${
+                          isDarkWp
+                            ? 'border-[#E6C67C]/85 bg-[#D4AF37]/12'
+                            : 'border-[#B88938]/85 bg-[#FAF0D7]/65'
+                        }`}
+                      >
+                        <span className="w-2 h-2 rotate-45 bg-[#D4AF37]" />
+                      </div>
+                    ) : (
+                      <div
+                        className={`w-full h-full rounded-2xl border-2 border-dashed flex items-center justify-center ${
+                          isDarkWp
+                            ? 'border-[#E6C67C]/80 bg-[#D4AF37]/10 text-[#F5E1A4]'
+                            : 'border-[#B88938]/80 bg-[#FAF0D7]/50 text-[#8E6A28]'
+                        }`}
+                      >
+                        <span className="font-mono-tech text-xs font-semibold px-2 py-0.5 rounded-full border border-current/35">
+                          {freeDropTarget.h}×{freeDropTarget.w} 落点
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {desktopEntries.map((entry) => {
+                  const placed = freeGridLayout.placements.get(entry.id);
+                  const col = placed?.col ?? 0;
+                  const row = placed?.row ?? 0;
+                  const waveStep =
+                    tabSwitchDir === 1 ? col : Math.max(0, effectiveGridCols - 1 - col);
                   const delayMs = Math.min(200, waveStep * 20 + row * 28);
                   const waveClass =
                     gridSwitchSeq > 0
@@ -844,18 +1480,53 @@ export function App() {
                         : 'tile-wave-prev'
                       : '';
 
-                  return (
-                    <div
-                      key={item.id}
-                      style={{ '--tile-delay': `${delayMs}ms` } as React.CSSProperties}
-                      className={waveClass}
-                    >
-                      <ShortcutCard
-                        item={item}
+                  if (entry.kind === 'folder') {
+                    return (
+                      <SilkFolderFrame
+                        key={entry.id}
+                        folder={entry.folder}
+                        items={folderItemsMap.get(entry.folderId) ?? []}
+                        maxGridCols={effectiveGridCols}
+                        gridCol={col}
+                        gridRow={row}
                         compact={appearance.compactCard}
                         vividHover={appearance.hoverIntensity === 'vivid'}
                         wallpaperTone={wallpaperTone}
                         isAnyDragging={Boolean(activeDragId)}
+                        isDropTarget={!activeDragFolderId && overFolderId === entry.folderId}
+                        waveClass={waveClass}
+                        waveDelayMs={delayMs}
+                        onEditItem={handleEditBookmark}
+                        onLaunchItem={handleLaunchUrl}
+                        onTileContextMenu={handleTileContextMenu}
+                        onRenameFolder={actions.handleRenameFolder}
+                        onResizeFolder={actions.handleResizeFolder}
+                        onToggleAccent={actions.handleToggleFolderAccent}
+                        onDeleteFolder={actions.requestDeleteFolder}
+                        onQuickAddNode={handleOpenNewShortcutModal}
+                      />
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={entry.id}
+                      style={
+                        {
+                          gridColumn: `${col + 1} / span 1`,
+                          gridRow: `${row + 1} / span 1`,
+                          '--tile-delay': `${delayMs}ms`,
+                        } as React.CSSProperties
+                      }
+                      className={waveClass}
+                    >
+                      <ShortcutCard
+                        item={entry.item}
+                        compact={appearance.compactCard}
+                        vividHover={appearance.hoverIntensity === 'vivid'}
+                        wallpaperTone={wallpaperTone}
+                        isAnyDragging={Boolean(activeDragId)}
+                        hideOriginPlaceholder
                         onEdit={handleEditBookmark}
                         onLaunch={handleLaunchUrl}
                         onTileContextMenu={handleTileContextMenu}
@@ -863,56 +1534,8 @@ export function App() {
                     </div>
                   );
                 })}
-
-                <div
-                  style={
-                    {
-                      '--tile-delay': `${Math.min(220, visibleBookmarks.length * 16)}ms`,
-                    } as React.CSSProperties
-                  }
-                  className={`flex flex-col items-center ${
-                    gridSwitchSeq > 0
-                      ? tabSwitchDir === 1
-                        ? 'tile-wave-next'
-                        : 'tile-wave-prev'
-                      : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onMouseEnter={prefetchShortcutModal}
-                    onFocus={prefetchShortcutModal}
-                    onClick={handleOpenNewShortcutModal}
-                    className="flex flex-col items-center text-center cursor-pointer group"
-                  >
-                    <div
-                      className={`border border-dashed flex items-center justify-center transition-all duration-200 group-hover:-translate-y-1.5 group-hover:scale-105 ${
-                        appearance.compactCard
-                          ? 'w-[50px] h-[50px] rounded-[14px]'
-                          : 'w-[58px] h-[58px] rounded-[16px]'
-                      } ${
-                        isDarkWp
-                          ? 'border-[#C6AC7A]/55 bg-[#191815]/68 group-hover:bg-[#22201B]/86 group-hover:border-[#D4BA88] shadow-[0_10px_22px_-10px_rgba(0,0,0,0.48)]'
-                          : 'border-[#C8AE7C]/80 bg-white/68 group-hover:bg-white/90 group-hover:border-[#B89A62] shadow-[0_8px_18px_-10px_rgba(112,90,52,0.16)]'
-                      }`}
-                    >
-                      <Plus
-                        className={`w-5 h-5 transition-transform group-hover:scale-110 ${
-                          isDarkWp ? 'text-[#DFC695]' : 'text-[#8E7347]'
-                        }`}
-                      />
-                    </div>
-                    <span
-                      className={`mt-1.5 font-display text-[11px] font-semibold leading-tight ${
-                        isDarkWp ? 'tile-label-dark' : 'tile-label-light'
-                      }`}
-                    >
-                      添加节点
-                    </span>
-                  </button>
-                </div>
               </div>
-            </SortableContext>
+            </WorkspaceRootDropZone>
           </div>
         </main>
 
@@ -933,7 +1556,16 @@ export function App() {
 
         {createPortal(
           <DragOverlay dropAnimation={DROP_ANIMATION} zIndex={110}>
-            {activeDragItem ? (
+            {activeDragFolder ? (
+              <DragOverlayFolder
+                folder={activeDragFolder}
+                items={folderItemsMap.get(activeDragFolder.id) ?? []}
+                compact={appearance.compactCard}
+                width={activeDragFolderSize?.width}
+                height={activeDragFolderSize?.height}
+                wallpaperTone={wallpaperTone}
+              />
+            ) : activeDragItem ? (
               <DragOverlayTile
                 item={activeDragItem}
                 compact={appearance.compactCard}
@@ -977,6 +1609,7 @@ export function App() {
         menu={contextMenu}
         groups={groups}
         activeGroupId={activeGroupId}
+        activeGroupFolders={activeGroupFolders}
         dockIdSet={dockIdSet}
         onClose={() => setContextMenu(null)}
         onLaunch={handleLaunchUrl}
@@ -984,6 +1617,10 @@ export function App() {
         onEditItem={handleEditBookmark}
         onDuplicateItem={actions.handleDuplicateBookmark}
         onMoveItemToGroup={actions.handleMoveToGroup}
+        onMoveItemToFolder={actions.handleMoveBookmarkToFolder}
+        onRemoveItemFromFolder={actions.handleRemoveBookmarkFromFolder}
+        onCreateFolder={handleOpenCreateFolderModal}
+        onAutoTidyGrid={() => actions.handleAutoTidyGroupGrid(desktopEntryIds)}
         onDeleteItem={(id) => actions.requestDeleteBookmark(id, false)}
         onPinToDock={handlePinToDockWithFx}
         onUnpinFromDock={actions.handleUnpinFromDock}
@@ -1020,6 +1657,19 @@ export function App() {
             onClose={() => setModalOpen(false)}
             onSave={actions.handleSaveBookmark}
             onDelete={(id) => actions.requestDeleteBookmark(id, true)}
+          />
+        </Suspense>
+      )}
+
+      {createFolderOpen && (
+        <Suspense fallback={null}>
+          <LazyCreateFolderModal
+            open={createFolderOpen}
+            defaultTitle={`文件夹 ${activeGroupFolders.length + 1}`}
+            onClose={() => setCreateFolderOpen(false)}
+            onCreate={(folderTitle, cols, rows, accent) => {
+              actions.handleCreateFolder(folderTitle, cols, rows, accent);
+            }}
           />
         </Suspense>
       )}

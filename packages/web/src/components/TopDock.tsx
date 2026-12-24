@@ -147,7 +147,7 @@ export const TopDock: React.FC<Props> = React.memo(
 
         {/* Center: Spatial Group Capsule Navigation (strictly centered horizontally) */}
         <nav
-          aria-label="快捷方式分组"
+          aria-label="分组"
           className="glass-pill rounded-full p-1 flex items-center gap-1 overflow-x-auto max-w-full md:justify-self-center"
         >
           {groups.map((g) => {
@@ -268,7 +268,7 @@ export const TopDock: React.FC<Props> = React.memo(
             <button
               type="button"
               onClick={() => setAddingGroup(true)}
-              title="新建空间分组"
+              title="新建分组"
               className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                 isDarkWp
                   ? 'text-[#E5C158] hover:text-[#FFF8DC] hover:bg-[#D4AF37]/18'

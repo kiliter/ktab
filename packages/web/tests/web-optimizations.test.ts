@@ -19,6 +19,10 @@ import {
   isPasskeyPopupMessage,
   parsePasskeyPopupSearch,
 } from '../src/auth/passkeyPopupBridge.ts';
+import {
+  computeFreeGridDropUpdate,
+  resolveFreeGridLayout,
+} from '../src/utils/freeGrid.ts';
 
 test('brandIcons O(1) slug lookup and boundary-safe domain/keyword matcher prevent false positives', () => {
   assert.equal(getBrandIconBySlug('github')?.name, 'GitHub');
@@ -259,4 +263,72 @@ test('passkeyPopupBridge enforces strict hex nonce, leaks zero credentials in UR
     ),
     false
   );
+});
+
+test('freeGrid preserves arbitrary sparse heart-shaped layouts, swaps single tiles, and avoids multi-cell overlaps', () => {
+  // Sparse heart-like coordinates with intentional gaps must stay intact (zero auto-reflow)
+  const items = [
+    { id: 'a', w: 1, h: 1 },
+    { id: 'b', w: 1, h: 1 },
+    { id: 'c', w: 1, h: 1 },
+    { id: 'folder-1', w: 4, h: 2 },
+  ];
+  const saved = {
+    a: { col: 2, row: 0 },
+    b: { col: 4, row: 0 },
+    c: { col: 3, row: 2 },
+    'folder-1': { col: 6, row: 1 },
+  };
+  const layout = resolveFreeGridLayout(items, saved, 14);
+  assert.deepEqual(layout.placements.get('a'), { id: 'a', col: 2, row: 0, w: 1, h: 1 });
+  assert.deepEqual(layout.placements.get('b'), { id: 'b', col: 4, row: 0, w: 1, h: 1 });
+  assert.deepEqual(layout.placements.get('c'), { id: 'c', col: 3, row: 2, w: 1, h: 1 });
+  assert.deepEqual(layout.placements.get('folder-1'), {
+    id: 'folder-1',
+    col: 6,
+    row: 1,
+    w: 4,
+    h: 2,
+  });
+
+  // Dropping onto an empty cell leaves all other items untouched
+  const moveToEmpty = computeFreeGridDropUpdate({
+    placements: layout.placements,
+    movingId: 'c',
+    movingW: 1,
+    movingH: 1,
+    targetCol: 1,
+    targetRow: 4,
+    maxCols: 14,
+  });
+  assert.deepEqual(moveToEmpty, { c: { col: 1, row: 4 } });
+
+  // Dropping a 1x1 Link onto another 1x1 Link swaps their exact slots
+  const swapUpdate = computeFreeGridDropUpdate({
+    placements: layout.placements,
+    movingId: 'a',
+    movingW: 1,
+    movingH: 1,
+    targetCol: 4,
+    targetRow: 0,
+    maxCols: 14,
+  });
+  assert.deepEqual(swapUpdate, {
+    a: { col: 4, row: 0 },
+    b: { col: 2, row: 0 },
+  });
+
+  // Dropping a 4x2 folder onto an occupied area shifts only conflicting tiles without overlaps
+  const folderMove = computeFreeGridDropUpdate({
+    placements: layout.placements,
+    movingId: 'folder-1',
+    movingW: 4,
+    movingH: 2,
+    targetCol: 1,
+    targetRow: 0,
+    maxCols: 14,
+  });
+  assert.ok(folderMove);
+  assert.deepEqual(folderMove['folder-1'], { col: 1, row: 0 });
+  assert.ok(folderMove.a && (folderMove.a.col < 1 || folderMove.a.col >= 5 || folderMove.a.row >= 2));
 });

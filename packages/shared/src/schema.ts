@@ -119,6 +119,39 @@ export interface CustomSearchEngine {
   placeholder: string;
 }
 
+export type FolderAccentStyle = 'crimson' | 'pure-gold';
+
+/**
+ * 桌面平铺式「丝之歌织者阵盘 / 文件夹」配置，随 user_settings.appearance 自动本地持久化与多端云同步
+ */
+export interface WorkspaceFolder {
+  /** 15 位 PocketBase 兼容 ID */
+  id: string;
+  /** 所属空间分组 ID */
+  groupId: string;
+  /** 阵盘标题 */
+  title: string;
+  /** 网格列数（支持动态拖拉缩放 2 ~ 6，默认 4） */
+  cols: number;
+  /** 网格行数（支持动态拖拉缩放 1 ~ 6，默认 4） */
+  rows: number;
+  /** 归属该阵盘的书签 ID 有序列表 */
+  bookmarkIds: string[];
+  /** 顶冠菱核点缀色：丝之歌绯红丝核 或 纯香槟金 */
+  accent?: FolderAccentStyle;
+  /** 同分组内多个阵盘的排序值 */
+  sortOrder: number;
+  /** 最近修改时间戳 (ms) */
+  updatedAtMs: number;
+}
+
+export interface GridPosition {
+  /** 0-indexed 网格列号 */
+  col: number;
+  /** 0-indexed 网格行号 */
+  row: number;
+}
+
 export interface AppearanceConfig {
   wallpaperPreset: WallpaperPresetId;
   customWallpaperUrl: string | null;
@@ -135,6 +168,10 @@ export interface AppearanceConfig {
   showBottomDock: boolean;
   /** 固定到底部全局悬浮 Dock 栏的书签 ID 有序列表（随 user_settings 自动多端云同步） */
   dockBookmarkIds?: string[];
+  /** 桌面平铺式《丝之歌》织者文件夹列表（随 user_settings 自动多端云同步） */
+  folders?: WorkspaceFolder[];
+  /** 桌面自由摆放坐标表（按分组与元素 ID 存储 0-indexed col/row，随 user_settings 自动云同步） */
+  gridPositions?: Record<string, GridPosition>;
   compactCard: boolean;
   openInNewTab: boolean;
   autoFocusSearch: boolean;
