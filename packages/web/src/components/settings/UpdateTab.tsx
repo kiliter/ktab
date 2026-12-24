@@ -573,7 +573,9 @@ export const UpdateTab: React.FC<Props> = ({
               </div>
               <div className="font-mono-tech text-[10.5px] text-[#786852] mt-0.5">
                 镜像基线 v{status?.imageVersion || currentVer}
-                {status?.commit ? ` · commit ${status.commit}` : ''}
+                {status?.commit && status.commit !== 'unknown'
+                  ? ` · commit ${status.commit.slice(0, 8)}`
+                  : ''}
                 {status?.lastCheckedAt
                   ? ` · 上次检查 ${formatDateTime(status.lastCheckedAt)}`
                   : ''}

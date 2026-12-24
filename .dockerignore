@@ -1,5 +1,9 @@
-# Git & IDE
-.git
+# Git & IDE (keep tiny HEAD/refs pointers <1KB so Docker builds resolve real commit hash without copying .git/objects)
+.git/*
+!.git/HEAD
+!.git/refs
+!.git/refs/**
+!.git/packed-refs
 .github
 .vscode
 .idea

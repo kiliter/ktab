@@ -6,7 +6,7 @@
 
 ARG PB_VERSION=0.25.9
 ARG KTAB_VERSION=1.2.9
-ARG KTAB_COMMIT=unknown
+ARG KTAB_COMMIT=
 
 # Stage 1: 构建 @ktab/shared 与 @ktab/web 前端静态产物 + 生成 version.json
 FROM node:22-alpine AS web-builder
@@ -30,11 +30,13 @@ COPY packages/shared ./packages/shared
 COPY packages/web ./packages/web
 COPY scripts/write-version-json.mjs ./scripts/write-version-json.mjs
 
-RUN pnpm --filter @ktab/shared build \
+RUN --mount=type=bind,target=/ctx,readonly \
+    pnpm --filter @ktab/shared build \
     && pnpm --filter ./packages/web build \
     && node scripts/write-version-json.mjs \
        --version "${KTAB_VERSION}" \
        --commit "${KTAB_COMMIT}" \
+       --git-dir /ctx/.git \
        --out /build/version.json \
        --out /build/packages/web/dist/version.json
 
