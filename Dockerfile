@@ -5,7 +5,7 @@
 # ==============================================================================
 
 ARG PB_VERSION=0.25.9
-ARG KTAB_VERSION=1.2.10
+ARG KTAB_VERSION=1.2.11
 ARG KTAB_COMMIT=
 
 # Stage 1: 构建 @ktab/shared 与 @ktab/web 前端静态产物 + 生成 version.json

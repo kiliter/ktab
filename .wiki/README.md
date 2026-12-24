@@ -75,7 +75,7 @@ ktab/
     │   └── src/
     │       ├── App.tsx                 # 主工作台编排 + 低频重弹窗/登录页 React.lazy 按需分包与悬停预取
     │       ├── api/ktabHttpClient.ts   # 统一 HTTP JSON 请求、鉴权 PB 客户端构造与错误提取
-    │       ├── auth/                   # sessionClient / passkeyClient / passkeyDomain / totpClient / adminUsersClient / webauthnClient / webdavClient / updateClient
+    │       ├── auth/                   # sessionClient / passkeyClient / passkeyDomain / passkeyPopupBridge / totpClient / adminUsersClient / webauthnClient / webdavClient / updateClient
     │       ├── bridge/extensionBridge.ts # Extension <-> Web postMessage 桥接客户端
     │       ├── db/localDb.ts           # IndexedDB ktab_local_v1（按脏表增量落盘）+ localStorage fastSnap
     │       ├── sync/syncEngine.ts      # Outbox 冲洗（含字段长度夹紧）+ 增量拉取 + SSE + BroadcastChannel
@@ -84,7 +84,7 @@ ktab/
     │       ├── hooks/                  # useWorkspacePersistence / useWorkspaceSync / useExtensionBridgeSync / useWorkspaceActions / useStaticAssetUpdatePrompt / useTimeoutRef / useDismissibleLayer
     │       ├── hooks/actions/          # useBookmarkActions / useGroupWallpaperActions / useBackupActions
     │       ├── components/             # TopDock / BottomDock / HeroClock / PrismSearchBar / CalendarWidget / ShortcutCard / EnvHudPopover / AssetUpdateBanner / ExtensionGuideModal / DaylightCanvas / LiquidPrismCanvas / GoldParticleCanvas / ContextMenu / ConfirmDialog / SetupWizardPage / AuthPage / SettingsModal / ShortcutModal / QuickCaptureModal / ...
-    │       ├── components/auth/        # AuthCardLayout.tsx（首启向导与登录页共享壳）
+    │       ├── components/auth/        # AuthCardLayout.tsx / PasskeyPopupWindow.tsx（扩展内拉起顶层 Bitwarden 认证小窗）
     │       ├── components/shortcut/    # ShortcutCatalogGrid.tsx / ShortcutCustomForm.tsx
     │       ├── components/settings/    # GeneralTab / AppearanceTab / SearchTab / AccountTab / BackupTab / UpdateTab
     │       ├── components/settings/account/ # PasskeySection / TotpSection / AdminUsersSection

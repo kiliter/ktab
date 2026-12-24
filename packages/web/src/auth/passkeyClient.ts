@@ -11,11 +11,16 @@ import {
   normalizeRole,
   normalizeServerUrl,
 } from '../api/ktabHttpClient';
+import { isRunningInExtensionHost } from '../bridge/extensionBridge';
 import type { PasskeyDevice } from '../types';
 import {
   formatWebAuthnBrowserError,
   getWebAuthnDomainError,
 } from './passkeyDomain';
+import {
+  openPasskeyTopLevelPopup,
+  readPasskeyPopupQuery,
+} from './passkeyPopupBridge';
 import type { AuthResult } from './sessionClient';
 
 function readCurrentLocationMeta(): {
@@ -72,12 +77,30 @@ export async function registerPasskey(params: {
   token?: string;
   customName?: string;
   existingCount: number;
+  forceInCurrentWindow?: boolean;
 }): Promise<{ device: PasskeyDevice }> {
-  const { serverUrl, token, customName, existingCount } = params;
+  const {
+    serverUrl,
+    token,
+    customName,
+    existingCount,
+    forceInCurrentWindow = false,
+  } = params;
   const base = normalizeServerUrl(serverUrl);
 
   if (!base || !token) {
     throw new Error('请先登录账号后再绑定 Passkey');
+  }
+
+  // 在 Chrome 扩展新标签页（chrome-extension:// 顶层 iframe）内自动弹出独立顶层同源小窗，使 Bitwarden 等扩展可正常注入接管
+  if (!forceInCurrentWindow && isRunningInExtensionHost() && !readPasskeyPopupQuery()) {
+    return openPasskeyTopLevelPopup({
+      mode: 'register',
+      serverUrl: base,
+      token,
+      customName,
+      existingCount,
+    });
   }
 
   const webAuthnSupported =
@@ -217,12 +240,30 @@ export async function loginWithPasskey(params: {
   email: string;
   syncToExtension: boolean;
   fallbackDisplayName?: string;
+  forceInCurrentWindow?: boolean;
 }): Promise<AuthResult> {
-  const { serverUrl, email, syncToExtension, fallbackDisplayName } = params;
+  const {
+    serverUrl,
+    email,
+    syncToExtension,
+    fallbackDisplayName,
+    forceInCurrentWindow = false,
+  } = params;
   const base = normalizeServerUrl(serverUrl);
   const cleanEmail = email.trim();
 
   if (!base) throw new Error('请填写有效的服务地址');
+
+  // 在 Chrome 扩展新标签页（chrome-extension:// 顶层 iframe）内自动弹出独立顶层同源小窗，使 Bitwarden 等扩展可正常注入接管
+  if (!forceInCurrentWindow && isRunningInExtensionHost() && !readPasskeyPopupQuery()) {
+    return openPasskeyTopLevelPopup({
+      mode: 'login',
+      serverUrl: base,
+      email: cleanEmail,
+      syncToExtension,
+      fallbackDisplayName,
+    });
+  }
 
   const webAuthnSupported =
     typeof window !== 'undefined' &&

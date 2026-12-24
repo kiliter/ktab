@@ -93,7 +93,8 @@ pnpm --dir /Volumes/Extend/ktab run build:ext
 ></iframe>
 ```
 
-- `publickey-credentials-get *` 与 `publickey-credentials-create *` 是跨源 `<iframe>` 内调用 WebAuthn（Bitwarden Chrome 扩展、macOS Touch ID、Windows Hello、YubiKey）的硬性前置条件，**严禁删除**。
+- `publickey-credentials-get *` 与 `publickey-credentials-create *` 是跨源 `<iframe>` 内调用浏览器原生 WebAuthn（macOS Touch ID、Windows Hello、YubiKey）的硬性前置条件，**严禁删除**。
+- **独立顶层同源小窗穿透 Chrome 扩展隔离唤起 Bitwarden 插件**：由于 Chromium 严禁第三方密码器扩展（如 Bitwarden / 1Password 浏览器插件）向 `chrome-extension://` 顶层页面及其子 `<iframe>` 注入 Content Script，[`passkeyClient.ts`](../packages/web/src/auth/passkeyClient.ts) 在检测到 `isRunningInExtensionHost() === true` 时自动通过 [`passkeyPopupBridge.ts`](../packages/web/src/auth/passkeyPopupBridge.ts) 打开居中独立顶层同源小窗 [`PasskeyPopupWindow.tsx`](../packages/web/src/components/auth/PasskeyPopupWindow.tsx)（URL 仅带随机 `nonce` 零凭据泄漏），让 Bitwarden 插件在纯 `http(s)://` 顶层窗口 100% 注入唤起，验证成功后通过同源 `window.opener.postMessage` 穿透 Chrome 三方存储分区回传会话/设备并自动关闭小窗。
 - `clipboard-read; clipboard-write` 保证工作台内一键复制环境链接与 `Ctrl+V` 贴图上传图标正常工作。
 
 ### 4. 未配置与离线兜底浮层

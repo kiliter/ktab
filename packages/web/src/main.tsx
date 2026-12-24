@@ -1,7 +1,10 @@
-import { StrictMode } from 'react';
+import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { readPasskeyPopupQuery } from './auth/passkeyPopupBridge';
+
+const LazyPasskeyPopupWindow = lazy(() => import('./components/auth/PasskeyPopupWindow'));
 
 // Unregister any stale Service Worker on local dev port so HMR/CSS updates are never cached
 if ('serviceWorker' in navigator && import.meta.env.DEV) {
@@ -24,8 +27,16 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
+const passkeyPopupQuery = readPasskeyPopupQuery();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {passkeyPopupQuery ? (
+      <Suspense fallback={null}>
+        <LazyPasskeyPopupWindow query={passkeyPopupQuery} />
+      </Suspense>
+    ) : (
+      <App />
+    )}
   </StrictMode>
 );

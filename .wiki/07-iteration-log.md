@@ -11,6 +11,20 @@
 
 ---
 
+## v1.2.11 — 扩展新标签页自动弹出独立顶层同源小窗唤起 Bitwarden Passkey、验完穿透存储分区秒关回填（2026-12-24）
+
+- **迭代目标**：解决 Chrome 禁止第三方扩展（Bitwarden / 1Password 插件）向 `chrome-extension://` 新标签页内嵌 `<iframe>` 注入 Content Script 导致无法拉起 Bitwarden Passkey 的问题，实现扩展内点击 Passkey 登录/绑定自动弹出轻量独立顶层同源小窗拉起 Bitwarden、验证成功瞬间穿透三方存储分区回传会话并自动关闭小窗。
+- **核心变更**：
+  - `[web/auth]` 新建 [`passkeyPopupBridge.ts`](../packages/web/src/auth/passkeyPopupBridge.ts) 与按需懒加载极轻视图 [`PasskeyPopupWindow.tsx`](../packages/web/src/components/auth/PasskeyPopupWindow.tsx)，更新 [`passkeyClient.ts`](../packages/web/src/auth/passkeyClient.ts)、[`main.tsx`](../packages/web/src/main.tsx)、[`AuthPage.tsx`](../packages/web/src/components/AuthPage.tsx) & [`PasskeySection.tsx`](../packages/web/src/components/settings/account/PasskeySection.tsx)：
+    - 在 `isRunningInExtensionHost() === true` 时，`loginWithPasskey` 与 `registerPasskey` 自动打开居中顶层 `http(s)://` 小窗（`main.tsx` 识别 `?ktab_pk_popup=login|register&nonce=...` 直接渲染极轻卡片，跳过重型工作台初始化实现 10ms 秒开）；
+    - URL 仅携带一次性随机 hex `nonce`（零 Token/邮箱外泄），通过同源 `POPUP_READY` → `POPUP_INIT` 内存握手，预留 `220ms` 供 Bitwarden Content Script 完成注入并支持浏览器手势激活一键点击回退，验证通过后经 `window.opener.postMessage` 穿透 Chrome 三方存储分区回传结果并在 `260ms` 后自动 `window.close()`。
+  - `[test]` [`web-optimizations.test.ts`](../packages/web/tests/web-optimizations.test.ts) & [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：新增 `passkeyPopupBridge` 随机 `nonce` 校验、URL 零凭据泄漏、消息信封防伪造及无 `noopener`/零 `backdrop-filter` 守卫单测。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **76/76** 通过：`shared` 38 + `server` 20 + `web` 18）、`pnpm run build`（全包 0 错误，独立 `PasskeyPopupWindow` 懒加载分包仅 ~4 kB）。
+- **关联文档更新**：[`.wiki/README.md`](./README.md)、[`04-extension-and-bridge.md`](./04-extension-and-bridge.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-35`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.2.10 — 浏览器扩展 ZIP 内置入镜像/OTA 同源直下（零 GitHub 依赖）、右上角安装引导手册弹窗与发版流精简（2026-12-24）
 
 - **迭代目标**：将 Chrome / Edge 扩展包直接内置打包进服务端静态目录（`/ktab-extension.zip`），在普通网页右上角新增「扩展」按钮与开发者模式 4 步图文安装手册（100% 走自有服务器同源直下、零 GitHub 依赖），同时移除冗余的独立扩展发版流水线。

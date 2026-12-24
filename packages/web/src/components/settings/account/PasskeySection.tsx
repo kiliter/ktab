@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Fingerprint, Trash2 } from 'lucide-react';
 import { deletePasskeyRecord, registerPasskey } from '../../../auth/webauthnClient';
+import { isRunningInExtensionHost } from '../../../bridge/extensionBridge';
 import type { SecuritySettings, UserSession } from '../../../types';
 import type { ConfirmDialogState } from '../../ConfirmDialog';
 
@@ -24,6 +25,7 @@ export const PasskeySection: React.FC<Props> = ({
   const [pkFeedback, setPkFeedback] = useState<string | null>(null);
   const [newPkName, setNewPkName] = useState('');
   const isAuthenticated = Boolean(userSession?.token && userSession?.serverUrl);
+  const inExtensionHost = isRunningInExtensionHost();
 
   const handleRegisterPasskey = async () => {
     if (registeringPk) return;
@@ -132,7 +134,11 @@ export const PasskeySection: React.FC<Props> = ({
           <Fingerprint
             className={`w-3.5 h-3.5 text-amber-400 ${registeringPk ? 'animate-pulse' : ''}`}
           />
-          {registeringPk ? '正在唤起浏览器 Passkey...' : '绑定新 Passkey'}
+          {registeringPk
+            ? inExtensionHost
+              ? '正在独立窗口绑定 Passkey...'
+              : '正在唤起浏览器 Passkey...'
+            : '绑定新 Passkey'}
         </button>
       </div>
       {pkFeedback && (

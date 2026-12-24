@@ -12,6 +12,13 @@ import {
   getWebAuthnDomainError,
   isBareIpHostname,
 } from '../src/auth/passkeyDomain.ts';
+import {
+  PASSKEY_POPUP_CHANNEL,
+  buildPasskeyPopupUrl,
+  generatePopupNonce,
+  isPasskeyPopupMessage,
+  parsePasskeyPopupSearch,
+} from '../src/auth/passkeyPopupBridge.ts';
 
 test('brandIcons O(1) slug lookup and boundary-safe domain/keyword matcher prevent false positives', () => {
   assert.equal(getBrandIconBySlug('github')?.name, 'GitHub');
@@ -208,4 +215,48 @@ test('passkeyDomain guards bare-IP access and translates WebAuthn invalid-domain
     }
   );
   assert.ok(translated.includes('http://localhost:8090'));
+});
+
+test('passkeyPopupBridge enforces strict hex nonce, leaks zero credentials in URL, and validates postMessage envelopes', () => {
+  const nonce = generatePopupNonce();
+  assert.match(nonce, /^[0-9a-f]{32}$/);
+
+  const loginUrl = buildPasskeyPopupUrl('https://tab.example.com/', 'login', nonce);
+  assert.equal(
+    loginUrl,
+    `https://tab.example.com/?ktab_pk_popup=login&nonce=${nonce}`
+  );
+  assert.equal(loginUrl.includes('token'), false);
+  assert.equal(loginUrl.includes('email'), false);
+
+  const parsed = parsePasskeyPopupSearch(`?ktab_pk_popup=register&nonce=${nonce}`);
+  assert.deepEqual(parsed, { mode: 'register', nonce });
+
+  // Reject invalid mode or short/non-hex nonces
+  assert.equal(parsePasskeyPopupSearch(`?ktab_pk_popup=evil&nonce=${nonce}`), null);
+  assert.equal(parsePasskeyPopupSearch('?ktab_pk_popup=login&nonce=short123'), null);
+  assert.equal(
+    parsePasskeyPopupSearch('?ktab_pk_popup=login&nonce=zzzzzzzzzzzzzzzzzzzz'),
+    null
+  );
+
+  // Message envelope validation enforces exact channel and expected nonce
+  assert.equal(
+    isPasskeyPopupMessage(
+      { channel: PASSKEY_POPUP_CHANNEL, nonce, type: 'POPUP_READY' },
+      nonce
+    ),
+    true
+  );
+  assert.equal(
+    isPasskeyPopupMessage(
+      {
+        channel: PASSKEY_POPUP_CHANNEL,
+        nonce: '00112233445566778899aabbccddeeff',
+        type: 'POPUP_READY',
+      },
+      nonce
+    ),
+    false
+  );
 });

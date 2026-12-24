@@ -254,4 +254,15 @@ test("Self-hosted Extension ZIP download & ExtensionGuideModal guard: pinned hea
   assert.ok(files.includes("manifest.json"), "ZIP root must directly contain manifest.json");
   assert.ok(files.includes("newtab.html"), "ZIP root must contain newtab.html");
   assert.ok(files.includes("icons/icon-128.png"), "ZIP must preserve nested icons/ directory");
+
+  // PIT-35 guard: extension host Passkey popup keeps window.opener (no noopener) and zero backdrop-filter
+  const popupBridge = readWebFile("auth/passkeyPopupBridge.ts");
+  assert.equal(
+    /popup=yes[^`'"]*noopener/i.test(popupBridge),
+    false,
+    "Passkey popup features must NOT set noopener (requires same-origin window.opener.postMessage across partitioned storage)"
+  );
+  const popupWin = readWebFile("components/auth/PasskeyPopupWindow.tsx");
+  assert.equal(/backdrop-blur/.test(popupWin), false, "PasskeyPopupWindow must keep zero backdrop-filter");
+  assert.match(popupWin, /relative[\s\S]{0,60}glass-popover\s+hud-corners/, "PasskeyPopupWindow static card must explicitly include relative for .hud-corners");
 });
