@@ -13,7 +13,7 @@
     "build:web": "pnpm --filter ./packages/web build && node scripts/write-version-json.mjs",
     "build:ext": "pnpm --filter ./packages/extension build",
     "pack:ota": "node scripts/pack-ota-release.mjs",
-    "test": "pnpm --filter @ktab/shared test && pnpm run test:server && pnpm run test:web",
+    "test": "pnpm --filter @ktab/shared build && pnpm --filter @ktab/shared test && pnpm run test:server && pnpm run test:web",
     "test:server": "node --test packages/server/tests/*.test.mjs",
     "test:web": "node --test packages/web/tests/*.test.mjs packages/web/tests/*.test.ts"
   },
