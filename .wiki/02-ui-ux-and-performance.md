@@ -117,7 +117,7 @@
 
 - **网络与鉴权领域层**：
   - [`src/api/ktabHttpClient.ts`](../packages/web/src/api/ktabHttpClient.ts)：统一 `ktabFetchJson`、`ktabRequestJson`、`createAuthedPbClient`、`extractApiError` 与 `normalizeServerUrl`。
-  - [`src/auth/`](../packages/web/src/auth/)：`sessionClient.ts`（首启探测/登录/会话刷新）、`passkeyClient.ts`（WebAuthn 注册与登录）、`totpClient.ts`（RFC 6238 TOTP 绑定/验证/关闭）、`adminUsersClient.ts`（管理员成员管理）、`webdavClient.ts`（SQLite WebDAV 备份）、`updateClient.ts`（容器内免 `docker.sock` 在线热更新与回滚），由 `webauthnClient.ts` 提供向后兼容聚合出口。
+  - [`src/auth/`](../packages/web/src/auth/)：`sessionClient.ts`（首启探测/登录/会话刷新）、`passkeyClient.ts`（WebAuthn 注册与登录）、`totpClient.ts`（RFC 6238 TOTP 绑定/验证/关闭）、`adminUsersClient.ts`（管理员成员管理）、`agentTokenClient.ts`（本地 AI Agent 访问令牌签发与吊销）、`webdavClient.ts`（SQLite WebDAV 备份）、`updateClient.ts`（容器内免 `docker.sock` 在线热更新与回滚），由 `webauthnClient.ts` 提供向后兼容聚合出口。
 - **Hooks 与动作拆分**：
   - [`src/hooks/actions/`](../packages/web/src/hooks/actions/)：将原 770 行动作巨石拆分为 `useBookmarkActions.ts`、`useGroupWallpaperActions.ts`、`useBackupActions.ts`，所有回调通过 `latestSnapshotRef` + `useCallback` 保持引用恒定，配合 `App.tsx` 中 `useMemo` 化的 `visibleBookmarkIds`，确保 `ShortcutCard`、`TopDock`、`PrismSearchBar` 的 `React.memo` 100% 命中。
   - [`src/hooks/useStaticAssetUpdatePrompt.ts`](../packages/web/src/hooks/useStaticAssetUpdatePrompt.ts) & [`src/utils/staticCacheRefresh.ts`](../packages/web/src/utils/staticCacheRefresh.ts)：零定时轮询开销的四重前端静态资源缓存滞后检测（首屏空闲 `/version.json` 编译版本对账、`visibilitychange` 60s 节流构建指纹复核、Vite `vite:preloadError` 懒加载分包失效防白屏拦截、Service Worker `waiting` 与跨标签页 `BroadcastChannel('ktab-asset-watch')` 热更通知），触发右上角 [`AssetUpdateBanner.tsx`](../packages/web/src/components/AssetUpdateBanner.tsx) 一键清空 `CacheStorage` + 更新 SW + 刷新 HTML 缓存。
@@ -126,7 +126,7 @@
   - [`src/components/auth/AuthCardLayout.tsx`](../packages/web/src/components/auth/AuthCardLayout.tsx)：`AuthPage` 与 `SetupWizardPage` 共享的光学卡片、服务端节点折叠面板与顶置状态横幅。
   - [`src/components/shortcut/`](../packages/web/src/components/shortcut/)：`ShortcutCatalogGrid.tsx`（116 款应用库网格）与 `ShortcutCustomForm.tsx`（自定义/多环境编辑表单）。
   - [`src/components/settings/UpdateTab.tsx`](../packages/web/src/components/settings/UpdateTab.tsx)：MoviePilot V3 风格在线热更新与回滚设置面板（支持 `GITHUB_PROXY` 加速、`GITHUB_TOKEN`、发布通道切换、`bootId` 进程轮换等待与自动清缓存刷新，所有升级/回滚均经 `ConfirmDialog.tsx` 二次确认）。
-  - [`src/components/settings/account/`](../packages/web/src/components/settings/account/)：`PasskeySection.tsx`、`TotpSection.tsx`（配合 [`src/utils/qrCodeSvg.ts`](../packages/web/src/utils/qrCodeSvg.ts) 零依赖生成真实 ISO/IEC 18004 标准矢量二维码）与 `AdminUsersSection.tsx`。
+  - [`src/components/settings/AccountTab.tsx`](../packages/web/src/components/settings/AccountTab.tsx) & [`src/components/settings/account/`](../packages/web/src/components/settings/account/)：`AccountTab` 采用 `shrink-0` 顶部固定当前账号信息栏（含「立即同步」与「退出登录」，不随下方长列表滚出视口）+ `flex-1 min-h-0 overflow-y-auto` 独立滚动体布局，承载 `PasskeySection.tsx`、`TotpSection.tsx`（配合 [`src/utils/qrCodeSvg.ts`](../packages/web/src/utils/qrCodeSvg.ts) 零依赖生成真实 ISO/IEC 18004 标准矢量二维码）、`AgentTokenSection.tsx`（一次性明文 `ktab_pat_...` 生成、一键复制 Skill 环境变量与 `ConfirmDialog` 二次确认吊销）与 `AdminUsersSection.tsx`。
 
 ### 复用规则（新增代码必须遵守）
 1. **新增弹窗**：统一包裹 `src/components/ui/ModalShell.tsx` 的 `header`/`footer` 固定插槽，禁止手写重复遮罩或在外层直接写 `overflow-y-auto`。

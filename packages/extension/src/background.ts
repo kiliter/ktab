@@ -4,7 +4,7 @@ import {
   isValidPbId,
   type BridgeOpenTabItem,
 } from '@ktab/shared';
-import { captureFaviconL2 } from './image.js';
+import { captureFaviconL2, isDataImageUri } from './image.js';
 import {
   isExtensionRuntimeRequest,
   type RuntimeCaptureTabRes,
@@ -84,10 +84,10 @@ async function handleContextMenuSave(
     const [{ groupId, updatedGroups }, captured] = await Promise.all([
       ensureValidTargetGroupId(auth, preferredGroup),
       captureFaviconL2(targetUrl, {
-        size: 64,
-        maxSize: 128,
+        size: 128,
+        maxSize: 256,
         fallbackFavIconUrl: info.linkUrl ? undefined : tab?.favIconUrl,
-        allowHostFetch: false,
+        allowHostFetch: true,
         // 右键直传仅需二进制 icon_file Blob，跳过冗余 Base64 DataURL 编码
         encodeDataUrl: false,
       }),
@@ -116,16 +116,43 @@ async function handleContextMenuSave(
   }
 }
 
+async function findOpenTabFavIconUrl(targetUrl: string): Promise<string | undefined> {
+  try {
+    const targetOrigin = extractOrigin(targetUrl);
+    const allTabs = await chrome.tabs.query({});
+    let sameOriginFallback: string | undefined;
+
+    for (const tab of allTabs) {
+      if (!tab.url || !tab.favIconUrl) continue;
+      const fav = tab.favIconUrl.trim();
+      if (!fav || (!isHttpUrl(fav) && !isDataImageUri(fav))) continue;
+      if (tab.url === targetUrl) {
+        return fav;
+      }
+      if (!sameOriginFallback && targetOrigin && extractOrigin(tab.url) === targetOrigin) {
+        sameOriginFallback = fav;
+      }
+    }
+    return sameOriginFallback;
+  } catch {
+    return undefined;
+  }
+}
+
 async function handleFetchFavicon(
   url: string,
   size?: number,
-  allowIntranetFetch?: boolean
+  allowIntranetFetch?: boolean,
+  fallbackFavIconUrl?: string
 ): Promise<RuntimeFetchFaviconRes> {
   try {
+    const resolvedFallback =
+      fallbackFavIconUrl?.trim() || (await findOpenTabFavIconUrl(url));
     const result = await captureFaviconL2(url, {
-      size: size ?? 64,
-      maxSize: 128,
-      allowHostFetch: Boolean(allowIntranetFetch),
+      size: size ?? 128,
+      maxSize: 256,
+      fallbackFavIconUrl: resolvedFallback,
+      allowHostFetch: allowIntranetFetch !== false,
     });
 
     if (!result.ok) {
@@ -158,10 +185,10 @@ async function handleCaptureActiveTab(): Promise<RuntimeCaptureTabRes> {
     }
 
     const captured = await captureFaviconL2(tab.url, {
-      size: 64,
-      maxSize: 128,
+      size: 128,
+      maxSize: 256,
       fallbackFavIconUrl: tab.favIconUrl,
-      allowHostFetch: false,
+      allowHostFetch: true,
     });
 
     return {
@@ -178,12 +205,38 @@ async function handleCaptureActiveTab(): Promise<RuntimeCaptureTabRes> {
   }
 }
 
+async function mapTabsWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const run = async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx]!);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, () => run())
+  );
+  return results;
+}
+
 async function handleListOpenTabs(excludeOrigin?: string): Promise<RuntimeListTabsRes> {
   try {
     const rawTabs = await chrome.tabs.query({ currentWindow: true });
     const normalizedExclude = excludeOrigin ? extractOrigin(excludeOrigin) : null;
     const seenUrls = new Set<string>();
-    const tabs: BridgeOpenTabItem[] = [];
+    const candidateTabs: Array<{
+      id: number;
+      title: string;
+      url: string;
+      rawFavIconUrl?: string;
+      active: boolean;
+      pinned: boolean;
+    }> = [];
 
     for (const tab of rawTabs) {
       if (typeof tab.id !== 'number' || !tab.url || !isHttpUrl(tab.url)) continue;
@@ -191,18 +244,43 @@ async function handleListOpenTabs(excludeOrigin?: string): Promise<RuntimeListTa
       if (seenUrls.has(tab.url)) continue;
       seenUrls.add(tab.url);
 
-      tabs.push({
+      candidateTabs.push({
         id: tab.id,
         title: (tab.title || '').trim() || formatShortHost(tab.url) || tab.url,
         url: tab.url,
-        favIconUrl:
-          typeof tab.favIconUrl === 'string' && tab.favIconUrl.startsWith('http')
-            ? tab.favIconUrl
-            : undefined,
+        rawFavIconUrl: typeof tab.favIconUrl === 'string' ? tab.favIconUrl.trim() : undefined,
         active: Boolean(tab.active),
         pinned: Boolean(tab.pinned),
       });
     }
+
+    // Resolve every open tab's icon inside Extension SW into a self-contained data:image/... URI
+    // (supports Discourse data:image/png;base64,..., sleeping tabs via /_favicon/ cache, Cloudflare sites,
+    // and http:// intranet tabs embedded inside an https:// ktab page without Mixed Content errors!)
+    const tabs = await mapTabsWithConcurrency(candidateTabs, 6, async (tab) => {
+      const captured = await captureFaviconL2(tab.url, {
+        size: 64,
+        maxSize: 128,
+        fallbackFavIconUrl: tab.rawFavIconUrl,
+        allowHostFetch: false,
+      });
+
+      const resolvedFavIcon =
+        captured.ok && captured.dataUrl
+          ? captured.dataUrl
+          : isDataImageUri(tab.rawFavIconUrl)
+          ? tab.rawFavIconUrl
+          : undefined;
+
+      return {
+        id: tab.id,
+        title: tab.title,
+        url: tab.url,
+        favIconUrl: resolvedFavIcon,
+        active: tab.active,
+        pinned: tab.pinned,
+      } satisfies BridgeOpenTabItem;
+    });
 
     return { ok: true, tabs };
   } catch (err) {
@@ -258,7 +336,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   switch (message.kind) {
     case 'EXT_FETCH_FAVICON':
       return replyAsync(
-        handleFetchFavicon(message.url, message.size, message.allowIntranetFetch),
+        handleFetchFavicon(
+          message.url,
+          message.size,
+          message.allowIntranetFetch,
+          message.fallbackFavIconUrl
+        ),
         sendResponse,
         '抓取图标失败'
       );

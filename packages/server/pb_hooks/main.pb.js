@@ -11,6 +11,7 @@
  *  - ktab_meta.js    : POST /api/ktab/fetch-meta（L3 逐跳防 SSRF 站点抓取 + Cloudflare Worker 兜底）
  *  - ktab_passkey.js : POST /api/ktab/auth/passkey/{options,register,login}
  *  - ktab_totp.js    : POST /api/ktab/auth/totp/{setup,verify,disable}
+ *  - ktab_agent.js   : Agent 访问令牌管理（GET/POST/DELETE /api/ktab/auth/agent-tokens）与工作台编排（GET/POST /api/ktab/agent/{workspace,apply}）
  */
 
 // 1. 全局响应头中间件（静态资产强缓存、上传文件沙箱隔离、HTML/SW 零缓存、CSP 允许扩展 iframe 嵌入）
@@ -301,4 +302,63 @@ cronAdd("ktab_update_auto_check", "15 */6 * * *", () => {
   const lib = require(__hooks + "/ktab_lib.js");
   const { runScheduledUpdateCheck } = require(__hooks + "/ktab_update.js");
   runScheduledUpdateCheck({ app: $app, os: $os, RecordCtor: Record, lib });
+});
+
+// 8. 本地 AI Agent 访问令牌管理（登录用户自管，严格按 e.auth.id 隔离）与纯 Token 鉴权工作台读写接口
+routerAdd(
+  "GET",
+  "/api/ktab/auth/agent-tokens",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleListAgentTokens } = require(__hooks + "/ktab_agent.js");
+    return handleListAgentTokens(e, { app: $app, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/auth/agent-tokens",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleCreateAgentToken } = require(__hooks + "/ktab_agent.js");
+    return handleCreateAgentToken(e, {
+      app: $app,
+      security: $security,
+      RecordCtor: Record,
+      lib,
+    });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "DELETE",
+  "/api/ktab/auth/agent-tokens/{id}",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleRevokeAgentToken } = require(__hooks + "/ktab_agent.js");
+    return handleRevokeAgentToken(e, { app: $app, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd("GET", "/api/ktab/agent/workspace", (e) => {
+  const lib = require(__hooks + "/ktab_lib.js");
+  const catalog = require(__hooks + "/ktab_brand_catalog.js");
+  const { handleAgentGetWorkspace } = require(__hooks + "/ktab_agent.js");
+  return handleAgentGetWorkspace(e, { app: $app, lib, catalog });
+});
+
+routerAdd("POST", "/api/ktab/agent/apply", (e) => {
+  const lib = require(__hooks + "/ktab_lib.js");
+  const catalog = require(__hooks + "/ktab_brand_catalog.js");
+  const { handleAgentApply } = require(__hooks + "/ktab_agent.js");
+  return handleAgentApply(e, {
+    app: $app,
+    security: $security,
+    RecordCtor: Record,
+    lib,
+    catalog,
+  });
 });

@@ -27,7 +27,7 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8090',
+        target: process.env.KTAB_DEV_API_TARGET || 'http://127.0.0.1:8090',
         changeOrigin: true,
       },
     },

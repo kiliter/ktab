@@ -223,9 +223,19 @@ export function syncThemeToExtension(payload: {
  */
 export function requestFaviconFromExtension(
   url: string,
-  options: { size?: number; allowIntranetFetch?: boolean; timeoutMs?: number } = {}
+  options: {
+    size?: number;
+    fallbackFavIconUrl?: string;
+    allowIntranetFetch?: boolean;
+    timeoutMs?: number;
+  } = {}
 ): Promise<ExtensionFaviconResponse | null> {
-  const { size = 64, allowIntranetFetch = true, timeoutMs = 2400 } = options;
+  const {
+    size = 64,
+    fallbackFavIconUrl,
+    allowIntranetFetch = true,
+    timeoutMs = 2400,
+  } = options;
   return sendTimedBridgeRequest('fav', pendingFaviconReqs, timeoutMs, (requestId) =>
     createBridgeMessage<KtabFetchFaviconReqMessage>({
       type: BRIDGE_MESSAGE_TYPES.FETCH_FAVICON_REQ,
@@ -233,6 +243,7 @@ export function requestFaviconFromExtension(
         requestId,
         url,
         size,
+        fallbackFavIconUrl,
         allowIntranetFetch,
       },
     })

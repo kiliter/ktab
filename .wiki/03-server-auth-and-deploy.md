@@ -108,6 +108,8 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | [`packages/server/pb_hooks/ktab_meta.js`](../packages/server/pb_hooks/ktab_meta.js) | `POST /api/ktab/fetch-meta`：`curl --globoff --max-filesize` 逐跳手动重定向 SSRF 校验抓取、高分图标转 Data URI、CF Worker 自动兜底 |
 | [`packages/server/pb_hooks/ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js) | `POST /api/ktab/auth/passkey/{options,register,login}` + 公共 `verifyClientDataChallengeAndOrigin()`（含 `rpIdHash === SHA256(rpId)` 强校验、Origin 回退校验与 `userHandle` 一致性核验）+ 有界单次消费防重放 Store |
 | [`packages/server/pb_hooks/ktab_totp.js`](../packages/server/pb_hooks/ktab_totp.js) | `POST /api/ktab/auth/totp/{setup,verify,disable}` + 未携带 JWT 时强制密码联合校验、6 位码单次消费防重放与连续失败锁定 + `users.totp_enabled` 同步 |
+| [`packages/server/pb_hooks/ktab_agent.js`](../packages/server/pb_hooks/ktab_agent.js) | 用户级 Agent 访问令牌签发/列表/吊销（`GET/POST/DELETE /api/ktab/auth/agent-tokens`）与纯 `ktab_pat_` Bearer Token 鉴权的工作台快照读取（`GET /api/ktab/agent/workspace`）及防误删声明式幂等编排引擎（`POST /api/ktab/agent/apply`） |
+| [`packages/server/pb_hooks/ktab_brand_catalog.js`](../packages/server/pb_hooks/ktab_brand_catalog.js) | 与前端 `brandIcons.ts` 100% 同源（单测强校验）的 116 款内置品牌图标目录与词边界安全 `matchBrandIcon` 匹配器 |
 
 ---
 
@@ -175,6 +177,18 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | `POST /api/ktab/admin/update/apply` | 管理员 | 并发锁保护下经逐跳防 SSRF 下载 `ktab-ota-vX.Y.Z.tar.gz`（302 跳转至第三方 CDN/S3 自动剥离 `Authorization` 头）、强制核验 SHA-256、拦截 Tar-Slip 与符号链接、原子解压至 `pb_data/ota/releases/<ver>`、调用 `$app.createBackup()` 自动备份 SQLite、写入 `ota/pending.json` 并异步触发 `entrypoint.sh` 原地热切换。 |
 | `POST /api/ktab/admin/update/rollback` | 管理员 | 备份当前 SQLite 后写入回滚 `pending.json`，由 `entrypoint.sh` 热切回上一可用版本（镜像基线或上一版 OTA 目录）。 |
 | `cronAdd("ktab_update_auto_check", "15 */6 * * *")` | 服务端定时 | 每 6 小时在开启 `auto_check` 时异步刷新远端 Release 缓存，绝不在容器启动阶段联网阻塞。 |
+
+### 4.6 本地 AI Agent 访问令牌与声明式工作台编排（用户级严格隔离）
+
+增量迁移：[`packages/server/pb_migrations/1700000004_agent_tokens.js`](../packages/server/pb_migrations/1700000004_agent_tokens.js) 创建 `agent_tokens`（全部 Collection API 规则设为 `null`；数据库仅存 `token_hash` SHA-256 十六进制摘要并设为 `hidden: true`，永不落盘明文）。配套纯 `curl` 技能见 [`skills/ktab-agent/SKILL.md`](../skills/ktab-agent/SKILL.md)。
+
+| 接口 | 鉴权 | 核心行为与防误删保护 |
+| --- | --- | --- |
+| `GET /api/ktab/auth/agent-tokens` | 用户登录（`$apis.requireAuth()`） | 仅返回当前登录用户名下的令牌元数据（`name`/`tokenPrefix`/`created`/`lastUsedAt`/`expiresAtMs`/`expired`），绝不返回明文或哈希。 |
+| `POST /api/ktab/auth/agent-tokens` | 用户登录（`$apis.requireAuth()`） | 生成高熵 `ktab_pat_<40 chars>` 令牌（单用户上限 20 个，支持可选有效期），仅在本次 `201` 响应一次性返回明文 `token`。 |
+| `DELETE /api/ktab/auth/agent-tokens/{id}` | 用户登录（`$apis.requireAuth()`） | 校验 `rec.user === e.auth.id`（跨用户 ID 统一返回 `404`），立即删除记录完成吊销。 |
+| `GET /api/ktab/agent/workspace` | `Bearer ktab_pat_...` | 严格限定在令牌所属用户作用域，读取当前活跃分组、节点、多环境、底部 Dock 固定项及 116 款内置 `brandIcons`（支持 `?icons=none` 精简回读）。 |
+| `POST /api/ktab/agent/apply` | `Bearer ktab_pat_...` | 声明式幂等增删改分组、节点、多环境与 Dock 固定，自动匹配 116 款内置品牌图标（未命中回退 L4 首字徽章），软删除统一写 Tombstone（`deleted_at_ms = updated_at_ms = now`）并实时触发 SSE。内置**七重防数据损毁机制**：① 跨用户 ID 强制 `403` 拦截；② 默认 `mode: "merge"` 未列出分组/节点/已上传自定义图标/壁纸/Dock 100% 原样保留；③ 禁止复用已软删除 Tombstone ID（防客户端 `tombstoneWins` 吞没新建项）；④ 非空分组删除未传 `cascadeDeleteBookmarks: true` 强制 `409` 拦截；⑤ 严禁删至 `0` 个活跃分组；⑥ `mode: "sync"` 或 `pruneBookmarks: true` 隐式软删除 `>= 3` 节点、`>= 50%` 节点或非空分组且未传 `confirmMassDelete: true` 时在落库前 `409 MASS_DELETE_CIRCUIT_BREAKER` 熔断并返回 `impactPreview`；⑦ `dryRun: true` 零写入预演 + `app.runInTransaction` 原子提交。 |
 
 ---
 
@@ -244,10 +258,13 @@ sh -n packages/server/entrypoint.sh
 node --check packages/server/pb_migrations/1700000001_init_ktab.js
 node --check packages/server/pb_migrations/1700000002_webdav_backup.js
 node --check packages/server/pb_migrations/1700000003_system_update.js
+node --check packages/server/pb_migrations/1700000004_agent_tokens.js
 node --check packages/server/pb_hooks/main.pb.js
 node --check packages/server/pb_hooks/ktab_admin.js
 node --check packages/server/pb_hooks/ktab_webdav.js
 node --check packages/server/pb_hooks/ktab_update.js
+node --check packages/server/pb_hooks/ktab_agent.js
+node --check packages/server/pb_hooks/ktab_brand_catalog.js
 node --check packages/server/pb_hooks/ktab_lib.js
 node --check packages/server/pb_hooks/ktab_meta.js
 node --check packages/server/pb_hooks/ktab_passkey.js

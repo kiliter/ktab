@@ -255,6 +255,13 @@ test("Self-hosted Extension ZIP download & ExtensionGuideModal guard: pinned hea
   assert.ok(files.includes("newtab.html"), "ZIP root must contain newtab.html");
   assert.ok(files.includes("icons/icon-128.png"), "ZIP must preserve nested icons/ directory");
 
+  const popupHtml = fs.readFileSync(path.join(extSrcDir, "popup.html"), "utf8");
+  assert.equal(
+    popupHtml.includes("env-tone-select"),
+    false,
+    "Extension popup.html must NOT render redundant manual env-tone color dropdown"
+  );
+
   // PIT-35 guard: extension host Passkey popup keeps window.opener (no noopener) and zero backdrop-filter
   const popupBridge = readWebFile("auth/passkeyPopupBridge.ts");
   assert.equal(
@@ -338,4 +345,50 @@ test("Silksong iridescent resizable folder & spindle-faceted .hud-corners guard:
   assert.match(createModal, /3×4/);
   assert.match(createModal, /setDragAnchor/, "CreateFolderModal must support interactive grid drag-selection");
   assert.equal(/backdrop-blur/.test(createModal), false, "CreateFolderModal must keep zero backdrop-filter");
+});
+
+test("Agent Token UI & Server Brand Catalog parity guard: ConfirmDialog revocation, zero backdrop-filter, and 100% brand icon parity", async () => {
+  const accountTab = readWebFile("components/settings/AccountTab.tsx");
+  assert.match(
+    accountTab,
+    /flex-1 min-h-0 flex flex-col overflow-hidden[\s\S]*?shrink-0[\s\S]*?flex-1 min-h-0 overflow-y-auto/,
+    "AccountTab top account summary card must stay pinned (shrink-0) above the independent scrollable body"
+  );
+
+  const section = readWebFile("components/settings/account/AgentTokenSection.tsx");
+  assert.match(section, /onRequestConfirm/, "Revoking an Agent Token must require ConfirmDialog");
+  assert.equal(/window\.confirm/.test(section), false, "AgentTokenSection must never call window.confirm");
+  assert.equal(/backdrop-blur/.test(section), false, "AgentTokenSection must maintain zero backdrop-filter");
+  assert.equal(/animate-ping|animate-pulse/.test(section), false, "AgentTokenSection must maintain zero infinite animations");
+  assert.match(section, /useTimeoutRef/, "AgentTokenSection must use leak-free useTimeoutRef");
+
+  const webCatalog = await import("../src/data/brandIcons.ts");
+  const { loadGojaHook } = await import("../../server/tests/pbHarness.mjs");
+  const serverCatalog = loadGojaHook("ktab_brand_catalog.js");
+
+  assert.equal(
+    serverCatalog.BRAND_ICONS.length,
+    webCatalog.BRAND_ICONS.length,
+    "Server ktab_brand_catalog.js must stay 100% in sync with web brandIcons.ts"
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(serverCatalog.BRAND_ICONS)),
+    JSON.parse(JSON.stringify(webCatalog.BRAND_ICONS))
+  );
+
+  const probeInputs = [
+    "https://chatgpt.com",
+    "https://www.baidu.com",
+    "https://www.npmjs.com",
+    "http://192.168.1.10:8123",
+    "https://192.168.1.10:8006",
+    "http://192.168.1.10:8080",
+    "https://claude.ai Claude AI",
+    "https://internal-unknown-system.corp.example",
+  ];
+  for (const input of probeInputs) {
+    const webHit = webCatalog.matchBrandIcon(input)?.slug ?? null;
+    const srvHit = serverCatalog.matchBrandIcon(input)?.slug ?? null;
+    assert.equal(srvHit, webHit, `Brand matcher mismatch on input: ${input}`);
+  }
 });

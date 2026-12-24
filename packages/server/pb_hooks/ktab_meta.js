@@ -190,8 +190,28 @@ function fetchIconAsDataUrl(iconUrl, timeoutSec, ctx) {
     }
 
     const mime = ct.split(";")[0].trim().toLowerCase();
+    // 严格拒绝 SPA 兜底返回的 200 OK index.html 或 WAF/SSO 登录挑战页（即便 URL 以 .png/.ico 结尾）
+    if (mime === "text/html" || mime === "application/xhtml+xml") {
+      return "";
+    }
+    const headBytes = Array.isArray(bodyBytes)
+      ? bodyBytes.slice(0, 256)
+      : typeof bodyBytes.subarray === "function"
+      ? Array.from(bodyBytes.subarray(0, 256))
+      : [];
+    const headStr = lib.bytesToUtf8(headBytes).trim().toLowerCase();
+    if (
+      headStr.startsWith("<!doctype html") ||
+      headStr.startsWith("<html") ||
+      headStr.startsWith("<head") ||
+      headStr.startsWith("<body") ||
+      headStr.startsWith("<script")
+    ) {
+      return "";
+    }
     if (
       !mime.startsWith("image/") &&
+      !headStr.includes("<svg") &&
       !/\.(ico|png|svg|webp|jpg|jpeg|gif)([?#]|$)/i.test(finalHref)
     ) {
       return "";
@@ -199,7 +219,7 @@ function fetchIconAsDataUrl(iconUrl, timeoutSec, ctx) {
 
     const safeMime = mime.startsWith("image/")
       ? mime
-      : /\.svg([?#]|$)/i.test(finalHref)
+      : headStr.includes("<svg") || /\.svg([?#]|$)/i.test(finalHref)
       ? "image/svg+xml"
       : /\.png([?#]|$)/i.test(finalHref)
       ? "image/png"
@@ -306,10 +326,89 @@ function handleFetchMeta(e, ctx) {
 
     if (statusCode >= 200 && statusCode < 300) {
       const meta = lib.extractHtmlMeta(rawHtml, finalParsed);
-      const iconDataUrl = fetchIconAsDataUrl(meta.iconUrl, timeoutSec, ctx);
+      let candidateUrls = Array.isArray(meta.iconCandidates)
+        ? meta.iconCandidates.slice()
+        : [meta.iconUrl];
+
+      // 若存在 Web App Manifest 且首选图标非矢量 SVG，尝试提取 manifest 内的 192x192 / 512x512 高清大图
+      if (
+        meta.manifestUrl &&
+        (!candidateUrls[0] || !/\.svg([?#]|$)/i.test(candidateUrls[0]))
+      ) {
+        const mfCheck = lib.validateSafeUrl(meta.manifestUrl);
+        if (mfCheck.ok) {
+          try {
+            let mfStatus = 0;
+            let mfRaw = "";
+            let mfFinalParsed = mfCheck.parsed;
+            const mfRes = safeFetchViaCurl(
+              mfCheck.parsed,
+              {
+                timeoutSec: Math.min(timeoutSec, 4),
+                maxBytes: 65536,
+                headers: { Accept: "application/manifest+json,application/json,*/*" },
+              },
+              ctx.os,
+              lib
+            );
+            if (mfRes) {
+              mfStatus = mfRes.statusCode;
+              mfRaw = toString(mfRes.bodyBytes);
+              mfFinalParsed = mfRes.finalParsed;
+            } else if (ctx.http && typeof ctx.http.send === "function") {
+              const httpMf = ctx.http.send({
+                url: mfCheck.parsed.href,
+                method: "GET",
+                headers: { Accept: "application/manifest+json,application/json,*/*" },
+                timeout: Math.min(timeoutSec, 4),
+              });
+              mfStatus = httpMf.statusCode;
+              mfRaw = httpMf.raw || "";
+            }
+            if (mfStatus >= 200 && mfStatus < 300 && mfRaw) {
+              const mfIcons = lib.extractManifestIconCandidates(
+                mfRaw,
+                mfFinalParsed
+              );
+              if (mfIcons.length > 0) {
+                const merged = [];
+                const seen = Object.create(null);
+                for (let i = 0; i < mfIcons.length; i++) {
+                  if (!seen[mfIcons[i].url]) {
+                    seen[mfIcons[i].url] = true;
+                    merged.push(mfIcons[i].url);
+                  }
+                }
+                for (let i = 0; i < candidateUrls.length; i++) {
+                  if (!seen[candidateUrls[i]]) {
+                    seen[candidateUrls[i]] = true;
+                    merged.push(candidateUrls[i]);
+                  }
+                }
+                candidateUrls = merged;
+              }
+            }
+          } catch (_) {
+            // 忽略 manifest 解析失败，继续使用 HTML <link> 候选
+          }
+        }
+      }
+
+      let iconDataUrl = "";
+      let chosenIconUrl = meta.iconUrl;
+      const maxProbes = Math.min(candidateUrls.length, 3);
+      for (let i = 0; i < maxProbes; i++) {
+        const fetched = fetchIconAsDataUrl(candidateUrls[i], timeoutSec, ctx);
+        if (fetched) {
+          iconDataUrl = fetched;
+          chosenIconUrl = candidateUrls[i];
+          break;
+        }
+      }
+
       return e.json(200, {
         title: meta.title,
-        iconUrl: meta.iconUrl,
+        iconUrl: chosenIconUrl,
         iconDataUrl,
         finalUrl: finalParsed.href,
         source: "direct",

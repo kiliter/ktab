@@ -201,72 +201,72 @@ export const SettingsModal: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto ktab-scroll p-6 space-y-5">
-          {activeTab === 'general' && (
-            <GeneralTab
-              config={config}
-              onChangeConfig={onChangeConfig}
-              onOpenExtensionGuide={onOpenExtensionGuide}
-            />
-          )}
+        {activeTab === 'account' ? (
+          <AccountTab
+            userSession={userSession}
+            security={security}
+            syncLogs={syncLogs}
+            onChangeSecurity={onChangeSecurity}
+            onTriggerSync={onTriggerSync}
+            onLogout={onLogout}
+            onOpenAuthPage={onOpenAuthPage}
+            onRequestConfirm={onRequestConfirm}
+            onClose={onClose}
+          />
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto ktab-scroll p-6 space-y-5">
+            {activeTab === 'general' && (
+              <GeneralTab
+                config={config}
+                onChangeConfig={onChangeConfig}
+                onOpenExtensionGuide={onOpenExtensionGuide}
+              />
+            )}
 
-          {activeTab === 'appearance' && (
-            <AppearanceTab
-              config={config}
-              groups={groups}
-              activeGroupId={activeGroupId}
-              wallpaperGallery={wallpaperGallery}
-              onChangeConfig={onChangeConfig}
-              onSetGroupWallpaper={onSetGroupWallpaper}
-              onUploadWallpaper={onUploadWallpaper}
-              onDeleteGalleryWallpaper={onDeleteGalleryWallpaper}
-              onRequestConfirm={onRequestConfirm}
-            />
-          )}
+            {activeTab === 'appearance' && (
+              <AppearanceTab
+                config={config}
+                groups={groups}
+                activeGroupId={activeGroupId}
+                wallpaperGallery={wallpaperGallery}
+                onChangeConfig={onChangeConfig}
+                onSetGroupWallpaper={onSetGroupWallpaper}
+                onUploadWallpaper={onUploadWallpaper}
+                onDeleteGalleryWallpaper={onDeleteGalleryWallpaper}
+                onRequestConfirm={onRequestConfirm}
+              />
+            )}
 
-          {activeTab === 'search' && (
-            <SearchTab
-              config={config}
-              engines={engines}
-              onChangeConfig={onChangeConfig}
-              onChangeEngines={onChangeEngines}
-              onRequestConfirm={onRequestConfirm}
-            />
-          )}
+            {activeTab === 'search' && (
+              <SearchTab
+                config={config}
+                engines={engines}
+                onChangeConfig={onChangeConfig}
+                onChangeEngines={onChangeEngines}
+                onRequestConfirm={onRequestConfirm}
+              />
+            )}
 
-          {activeTab === 'account' && (
-            <AccountTab
-              userSession={userSession}
-              security={security}
-              syncLogs={syncLogs}
-              onChangeSecurity={onChangeSecurity}
-              onTriggerSync={onTriggerSync}
-              onLogout={onLogout}
-              onOpenAuthPage={onOpenAuthPage}
-              onRequestConfirm={onRequestConfirm}
-              onClose={onClose}
-            />
-          )}
+            {activeTab === 'backup' && (
+              <BackupTab
+                userSession={userSession}
+                onExportJson={onExportJson}
+                onImportJson={onImportJson}
+                onResetDemo={onResetDemo}
+                onRequestConfirm={onRequestConfirm}
+                onClose={onClose}
+              />
+            )}
 
-          {activeTab === 'backup' && (
-            <BackupTab
-              userSession={userSession}
-              onExportJson={onExportJson}
-              onImportJson={onImportJson}
-              onResetDemo={onResetDemo}
-              onRequestConfirm={onRequestConfirm}
-              onClose={onClose}
-            />
-          )}
-
-          {activeTab === 'update' && (
-            <UpdateTab
-              userSession={userSession}
-              onUpdateAvailabilityChange={onUpdateAvailabilityChange}
-              onRequestConfirm={onRequestConfirm}
-            />
-          )}
-        </div>
+            {activeTab === 'update' && (
+              <UpdateTab
+                userSession={userSession}
+                onUpdateAvailabilityChange={onUpdateAvailabilityChange}
+                onRequestConfirm={onRequestConfirm}
+              />
+            )}
+          </div>
+        )}
       </div>
     </ModalShell>
   );

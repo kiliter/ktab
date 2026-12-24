@@ -191,12 +191,6 @@
         box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.16);
       }
 
-      .env-row {
-        display: grid;
-        grid-template-columns: 1fr 94px;
-        gap: 8px;
-      }
-
       .btn {
         width: 100%;
         height: 38px;
@@ -360,17 +354,7 @@
               <label for="env-label-input">环境标签</label>
               <span class="optional-tag">可选 · 如 内网 / 生产 / 测试</span>
             </div>
-            <div class="env-row">
-              <input id="env-label-input" type="text" placeholder="留空则直接作为普通书签" />
-              <select id="env-tone-select" aria-label="环境色系">
-                <option value="amber">琥珀</option>
-                <option value="emerald">翡翠</option>
-                <option value="cyan">青蓝</option>
-                <option value="indigo">靛蓝</option>
-                <option value="violet">紫罗兰</option>
-                <option value="slate">石墨</option>
-              </select>
-            </div>
+            <input id="env-label-input" type="text" placeholder="留空则直接作为普通书签" />
           </div>
 
           <button id="submit-btn" type="submit" class="btn btn-primary">一键收藏并实时同步</button>

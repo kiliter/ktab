@@ -89,16 +89,34 @@ export function compressImageToWebP(
   });
 }
 
+const ICON_TARGET_MAX_SIZE = 256;
+const ICON_WEBP_QUALITY = 0.92;
+
+function isSvgDataUrl(value: string): boolean {
+  return /^data:image\/svg\+xml[,;]/i.test(value.trim());
+}
+
 /**
- * Compresses an uploaded or pasted icon image to <=128px WebP, falling back cleanly
- * to FileReader DataURL if canvas decoding fails (e.g. specialized ICO/SVG).
+ * Compresses an uploaded or pasted icon image to <=256px Retina WebP (preserving lossless vector SVGs intact),
+ * falling back cleanly to FileReader DataURL if canvas decoding fails (e.g. specialized ICO/SVG).
  */
 export async function compressIconFileToDataUrl(
   file: File,
-  maxSize = 128
+  maxSize = ICON_TARGET_MAX_SIZE
 ): Promise<string> {
+  if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('读取 SVG 图标失败'));
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('读取 SVG 图标失败'));
+      reader.readAsDataURL(file);
+    });
+  }
   try {
-    return await compressImageToWebP(file, { maxSize, quality: 0.88 });
+    return await compressImageToWebP(file, { maxSize, quality: ICON_WEBP_QUALITY });
   } catch {
     return await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -170,10 +188,17 @@ export async function resolveSiteMetaAndIcon(
     currentTitle?: string;
     serverUrl?: string;
     authToken?: string;
+    preCapturedFaviconUrl?: string;
     onStep?: (stepText: string) => void;
   } = {}
 ): Promise<ResolvedIconMeta> {
-  const { currentTitle = '', serverUrl, authToken, onStep } = options;
+  const {
+    currentTitle = '',
+    serverUrl,
+    authToken,
+    preCapturedFaviconUrl,
+    onStep,
+  } = options;
   const fullUrl = normalizeHttpUrl(rawUrl);
 
   // L1: Offline brand icon matcher (0ms, zero network)
@@ -192,20 +217,31 @@ export async function resolveSiteMetaAndIcon(
 
   const isPrivate = isPrivateOrIntranetUrl(fullUrl);
   const { letters, accentColor } = deriveDeterministicBadge(currentTitle || fullUrl);
+  const trimmedPreCaptured = preCapturedFaviconUrl?.trim();
 
-  // L2: Chrome Extension Bridge (/_favicon/ + optional intranet host fetch)
+  // L2: Chrome Extension Bridge — upgrades 16x16 / 32x32 tab favicons to HD SVG / 180x180 apple-touch-icon / 256px WebP!
   onStep?.(
     isPrivate
-      ? 'L2 正在通过扩展 /_favicon/ 缓存抓取原版内网图标...'
-      : 'L2 查询扩展本地 /_favicon/ 缓存...'
+      ? 'L2 正在通过扩展抓取原版高清内网图标...'
+      : 'L2 正在通过扩展抓取原版高清大图（SVG / 180×180+）...'
   );
-  const extRes = await requestFaviconFromExtension(fullUrl);
+  const extRes = await requestFaviconFromExtension(fullUrl, {
+    size: 128,
+    fallbackFavIconUrl: trimmedPreCaptured,
+    allowIntranetFetch: true,
+    timeoutMs: 4500,
+  });
   if (extRes?.dataUrl) {
     let compressed = extRes.dataUrl;
-    try {
-      compressed = await compressImageToWebP(extRes.dataUrl, { maxSize: 128, quality: 0.88 });
-    } catch {
-      // keep original dataUrl
+    if (!isSvgDataUrl(compressed)) {
+      try {
+        compressed = await compressImageToWebP(extRes.dataUrl, {
+          maxSize: ICON_TARGET_MAX_SIZE,
+          quality: ICON_WEBP_QUALITY,
+        });
+      } catch {
+        // keep original dataUrl
+      }
     }
     const sourceTag: IconSourceTag = isPrivate ? 'L2 内网抓包' : 'L2 扩展缓存';
     return {
@@ -214,13 +250,37 @@ export async function resolveSiteMetaAndIcon(
       iconValue: compressed,
       accentColor,
       sourceTag,
-      stepSummary: `命中 ${sourceTag}（已转 WebP <=128px 准备云端持久化）`,
+      stepSummary: `命中 ${sourceTag}（已保留矢量 SVG 或高清 <=256px WebP）`,
+    };
+  }
+
+  // Fallback to pre-captured open-tab data:image/... if extension bridge timed out
+  if (trimmedPreCaptured && /^data:image\/[a-z0-9.+-]+[,;]/i.test(trimmedPreCaptured)) {
+    let compressed = trimmedPreCaptured;
+    if (!isSvgDataUrl(compressed)) {
+      try {
+        compressed = await compressImageToWebP(trimmedPreCaptured, {
+          maxSize: ICON_TARGET_MAX_SIZE,
+          quality: ICON_WEBP_QUALITY,
+        });
+      } catch {
+        // keep original data:image/...
+      }
+    }
+    const sourceTag: IconSourceTag = isPrivate ? 'L2 内网抓包' : 'L2 扩展缓存';
+    return {
+      title: currentTitle || deriveTitleFromUrl(fullUrl),
+      iconType: 'uploaded',
+      iconValue: compressed,
+      accentColor,
+      sourceTag,
+      stepSummary: `命中 ${sourceTag}（复用当前标签页图标）`,
     };
   }
 
   // L3: PocketBase Server /api/ktab/fetch-meta (skip for private LAN/Tailscale IPs which server cannot reach)
   if (!isPrivate && serverUrl && fullUrl) {
-    onStep?.('L2 未命中 → 转调 L3 云端 /api/ktab/fetch-meta（含海外 CF Worker 兜底）...');
+    onStep?.('L2 未命中 → 转调 L3 云端 /api/ktab/fetch-meta（优先抓取高清 SVG / 180px+ 图标）...');
     try {
       const { ok, data } = await ktabFetchJson<{
         title?: string;
@@ -230,7 +290,7 @@ export async function resolveSiteMetaAndIcon(
         method: 'POST',
         token: authToken,
         body: { url: fullUrl },
-        timeoutMs: 5000,
+        timeoutMs: 6500,
       });
 
       if (ok && data) {
@@ -238,9 +298,12 @@ export async function resolveSiteMetaAndIcon(
         const rawIcon = data.iconDataUrl || data.iconUrl;
         if (rawIcon) {
           let finalIcon = rawIcon;
-          if (rawIcon.startsWith('data:')) {
+          if (rawIcon.startsWith('data:') && !isSvgDataUrl(rawIcon)) {
             try {
-              finalIcon = await compressImageToWebP(rawIcon, { maxSize: 128, quality: 0.88 });
+              finalIcon = await compressImageToWebP(rawIcon, {
+                maxSize: ICON_TARGET_MAX_SIZE,
+                quality: ICON_WEBP_QUALITY,
+              });
             } catch {
               // keep dataUrl
             }

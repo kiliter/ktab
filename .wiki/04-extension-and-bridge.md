@@ -6,7 +6,7 @@
 
 1. **0ms 防白屏新标签页宿主**：通过全屏 `<iframe>` 加载自托管的同源 `ktab` Web PWA，避免每次前端发版都要重新审核/手动重装扩展。
 2. **安全权限委托**：显式向 `<iframe>` 委托 WebAuthn Passkey 与剪贴板能力，确保 Bitwarden 扩展、Touch ID / Face ID / Windows Hello / YubiKey 零阻碍工作。
-3. **L2 本地图标与内网抓包通道**：通过 Chrome 原生 `/_favicon/` 缓存及可选 `<all_urls>` 权限，为 Web 端提供内网/SSO 站点的图标与标题抓取能力。
+3. **L2 双速高清图标与内网抓包通道**：在扩展 Service Worker 内统一兼容 Discourse 动态 `data:image/...`、HTTP 内网无混合内容阻断转码、Chrome `/_favicon/` 哨兵去灰地球缓存，并在保存节点时自动抓取站点 `<head>` / `manifest.webmanifest` 中的 `SVG` / `180×180` `apple-touch-icon` / `512×512` 高清大图。
 4. **免二次登录一键收藏**：借助双向 `postMessage` 自动同步的 PocketBase 登录态与分组列表，通过 Popup 弹窗与页面右键菜单一键收藏当前页，并直传 PocketBase 实时 SSE 广播至全端设备。
 
 ---
@@ -26,7 +26,7 @@
 | [src/newtab/newtab.ts](../packages/extension/src/newtab/newtab.ts) | 0ms 双层防白屏绘制、iframe 生命周期、双向 `postMessage` 桥接、离线看门狗 |
 | [src/background.ts](../packages/extension/src/background.ts) | MV3 Service Worker：右键菜单注册与一键收藏、L2 图标抓取、活动标签页抓取、`flashBadge` 徽章状态 |
 | [src/popup/popup.ts](../packages/extension/src/popup/popup.ts) | Popup 交互逻辑：自动读取当前标签页与 `/_favicon/`、拉取/刷新分组、可选环境标签与 WebP 直传 |
-| [src/image.ts](../packages/extension/src/image.ts) | `captureFaviconL2` 管道 + `OffscreenCanvas` / DOM `<canvas>` WebP 压缩（`<=128px`） |
+| [src/image.ts](../packages/extension/src/image.ts) | `captureFaviconL2` 双速高清管道（`data:image` 解码、魔数嗅探、哨兵去默认灰地球、`<128px` 自动探测 `<head>`/`manifest` 大图、无损 SVG 保留 + `<=256px @ 0.92` WebP 压缩） |
 | [src/pocketbase.ts](../packages/extension/src/pocketbase.ts) | PocketBase REST 直传客户端（`groups` 查询 + `bookmarks` `multipart/form-data` 创建） |
 | [src/storage.ts](../packages/extension/src/storage.ts) | `chrome.storage.local` 强类型封装、`normalizeBaseUrl` 严格协议校验、`isHttpUrl` / `toErrorMessage` |
 | [src/messages.ts](../packages/extension/src/messages.ts) | 扩展内部页面（`newtab`/`popup`）与 Service Worker 间的 `chrome.runtime` 消息契约 |
@@ -50,7 +50,7 @@ pnpm --dir /Volumes/Extend/ktab run build:ext
 | 字段 | 值 | 用途与安全边界 |
 | :--- | :--- | :--- |
 | `permissions` | `["favicon", "activeTab", "tabs", "contextMenus", "storage"]` | `favicon` 读 Chrome 本地 `/_favicon/` 缓存；`activeTab` 读取当前页；`tabs` 支持在 `ktab`「收藏」弹窗通过 `KTAB_LIST_TABS_REQ` 直接列出当前窗口全部已打开的真实网页标签页并一键批量保存到分组；`contextMenus` 注册右键收藏；`storage` 持久化地址、同步登录态与壁纸防白屏缓存 |
-| `optional_host_permissions` | `["<all_urls>"]` | **默认不申请**；仅在用户主动授权特定内网域名后，允许 L2 携带 Cookie 抓取内网 SSO 页面的 `<title>` 与高分图标 |
+| `host_permissions` | `["http://*/*", "https://*/*"]` | 允许扩展 MV3 Service Worker 免 CORS / 免 HTTPS 混合内容阻断抓取内网 HTTP/SSO 页面与 Cloudflare 防护站点的 `<head>`、`manifest.webmanifest`、`180×180` `apple-touch-icon` 与 `512×512` 高清大图 |
 | `chrome_url_overrides` | `{ "newtab": "newtab.html" }` | 接管新标签页入口 |
 | `background` | `{ "service_worker": "background.js", "type": "module" }` | MV3 事件驱动型 ESM Service Worker |
 | `action` | `{ "default_popup": "popup.html", "default_title": "收藏当前页到 ktab" }` | 工具栏一键收藏 Popup |
@@ -144,8 +144,10 @@ sequenceDiagram
 | `KTAB_READY` | Web → Ext | `{ version?, readyAtMs? }` | 通知宿主页面就绪，触发淡入与清除超时看门狗 |
 | `KTAB_AUTH_SYNC` | Web → Ext | `{ serverUrl, token \| null, userId \| null, email?, displayName?, groups? }` | 同步/清空登录态与分组摘要，实现 Popup 与右键菜单免二次登录 |
 | `KTAB_THEME_SYNC` | Web → Ext | `{ bgColor, blurThumbDataUrl?, dominantTone?, wallpaperUrl? }` | 缓存 64px 模糊 WebP 缩略图与底色，供下次 0ms 防白屏 |
-| `KTAB_FETCH_FAVICON_REQ` | Web → Ext | `{ requestId, url, size?, allowIntranetFetch? }` | 请求 L2 图标（及可选内网标题）抓取 |
-| `KTAB_FETCH_FAVICON_RES` | Ext → Web | `{ requestId, url, ok, dataUrl?, title?, source?, error? }` | 返回压缩后 WebP DataURL 与来源标识（`chrome-favicon` / `intranet-fetch`） |
+| `KTAB_FETCH_FAVICON_REQ` | Web → Ext | `{ requestId, url, size?, allowIntranetFetch?, fallbackFavIconUrl? }` | 请求 L2 高清图标（及可选内网标题）抓取，支持传入标签页 `fallbackFavIconUrl` 基线 |
+| `KTAB_FETCH_FAVICON_RES` | Ext → Web | `{ requestId, url, ok, dataUrl?, title?, source?, error? }` | 返回无损 SVG 或 `<=256px` 高清 WebP DataURL 与来源标识（`chrome-favicon` / `intranet-fetch`） |
+| `KTAB_LIST_TABS_REQ` | Web → Ext | `{ requestId }` | 请求当前浏览器窗口全部已打开的 `http(s)` 标签页（供 `QuickCaptureModal` 渲染） |
+| `KTAB_LIST_TABS_RES` | Ext → Web | `{ requestId, ok, tabs?, error? }` | 返回已开标签页列表，其 `favIconUrl` 已由扩展 SW 预转为安全的 `data:image/...` DataURL |
 | `KTAB_CAPTURE_TAB_REQ` | Web → Ext | `{ requestId }` | 请求当前浏览器活动标签页信息 |
 | `KTAB_CAPTURE_TAB_RES` | Ext → Web | `{ requestId, ok, title?, url?, faviconDataUrl?, error? }` | 返回当前活动标签页标题、URL 与图标 |
 | `KTAB_OPEN_URL` | Web → Ext | `{ url, openInNewTab?, active? }` | 由扩展宿主通过 `chrome.tabs.create`（或当前窗口跳转）安全打开 `http(s)` 链接 |
@@ -164,14 +166,22 @@ sequenceDiagram
 
 ## 五、L2 图标抓包、Popup 与右键菜单直传链路
 
-### 1. L2 图标抓取与 WebP 压缩管道（[image.ts](../packages/extension/src/image.ts)）
+### 1. L2 双速高清图标抓取与 WebP 压缩管道（[image.ts](../packages/extension/src/image.ts)）
 
-`captureFaviconL2()` 按以下优先级执行：
+`captureFaviconL2()` 按场景区分 **快速预览模式**（`allowHostFetch: false`，供 `handleListOpenTabs` 并发转换已开标签页 `16×16` 列表小图标，`<20ms` 零网页抓取）与 **高清保存模式**（`allowHostFetch: true`，供快捷收藏落库、地址输入解析、Popup 与右键菜单保存，目标 `>= 128px`）：
 
-1. **可选内网带 Cookie 抓取（`L2 内网抓包`）**：仅当调用方传入 `allowHostFetch: true` 且 `chrome.permissions.contains({ origins: [origin/*] })` 为 `true` 时，以 `credentials: 'include'` 流式读取目标页 HTML，**一旦读到 `</head>` 或满 `96KB` 立即 `reader.cancel()` 中止后续响应体下载**，直接调用 `@ktab/shared` 的 `extractHtmlMeta()` 提取 `<title>`/`og:title` 与最高分 Favicon 并带 Cookie 下载。
-2. **Chrome 本地缓存（`L2 扩展缓存`）**：零网络开销请求 `chrome-extension://<id>/_favicon/?pageUrl=...&size=64`，直接命中浏览器本地已访问站点的图标库（含内网/SSO 页面）。
-3. **活动标签页兜底**：若传入 `tab.favIconUrl` 且为 `http(s)`，作为第三级回退。
-4. **WebP 压缩（`<=128px`）**：优先使用 `createImageBitmap` + `OffscreenCanvas`（Service Worker 与 DOM 通用）缩放至 `<=128px` 并输出 `image/webp`（quality `0.86`）；DOM 场景回退至 `<canvas>`；SVG 或无法位图解码的极简图标原样转 DataURL 兜底。
+1. **实时标签页基线（`fallbackFavIconUrl` / 已开标签反查）**：
+   - 同时支持标准 `http(s)://` 图标与 Discourse（如 `linux.do`）`<canvas>` 动态生成的 `data:image/png;base64,...` / 内联 `data:image/svg+xml,...`（通过 `dataImageUriToBlob` 解码）；
+   - 通过 `sniffImageMimeFromBytes` 对响应字节做魔数嗅探（PNG / WebP / JPEG / GIF / ICO / AVIF / `<svg`），自动纠正内网 Tomcat/Nginx 将 `.ico` 标为 `application/octet-stream` 的问题，并**严格拦截 `<!DOCTYPE html>` / `<html` 登录跳转页或 Cloudflare 403 质询页伪装成图片**。
+2. **低于 `128×128` 自动高清大图升级（`probeHighResSiteIcons`）**：
+   - 在 `allowHostFetch: true` 保存节点时，使用 `measureImageBlobMinDim` 测量当前候选图标真实像素尺寸；只要 `< 128px`（例如浏览器标签栏常见的 `16×16` / `32×32` 缩略图），立即携带站点 Cookie 流式读取目标页 `<head>`（读到 `</head>` 或满 `120KB` 立即断流）；
+   - 调用 `@ktab/shared` 的 `extractHtmlMeta()` 与 `extractManifestIconCandidates()`，按清晰度打分择优抓取**彩色矢量 `SVG`（无损无限清晰）→ `manifest.webmanifest` `512×512` / `192×192` 高清图标 → `180×180` `apple-touch-icon` → 站点根目录 `/apple-touch-icon.png`**（同时自动降权纯黑单色剪影 `mask-icon` 与 `purpose="monochrome"`），选取解码尺寸最大的真高清原图。
+3. **Chrome 本地 `/_favicon/` 哨兵去灰地球缓存 + SPA 根路径二次命中**：
+   - Chrome 原生 `/_favicon/?pageUrl=...` 在缓存未命中时仍返回 `200 OK` 的内置灰色线框地球 PNG；`fetchRealChromeCachedFavicon` 通过请求不存在域名哨兵 `https://ktab-nonexistent-favicon-sentinel.invalid/` 缓存默认灰地球字节签名，并用 `areBytesIdentical` 100% 剔除假阳性灰地球；
+   - 若内网 SPA 子路由（如 `http://dtf.js.cmcc:32101/ai-dmp/...`）未命中 `/_favicon/`，自动回退查询同源根路径 `${origin}/` 命中主站缓存图标。
+4. **无损矢量保留与 Retina WebP 压缩（`<=256px`）**：
+   - 矢量 `image/svg+xml` **原样无损输出 DataURL，严禁送入 Canvas 栅格化**；
+   - 位图通过 `createImageBitmap` + `OffscreenCanvas`（开启 `imageSmoothingQuality = 'high'`，`Math.min(1, 256 / maxDim)` 绝不放大低分小图）压缩为 `<= 256px` 的高清 `image/webp`（quality `0.92`）。
 
 ### 2. 右键菜单与 Popup 免二次登录直传（[background.ts](../packages/extension/src/background.ts)、[popup.ts](../packages/extension/src/popup/popup.ts)、[pocketbase.ts](../packages/extension/src/pocketbase.ts)）
 
@@ -179,5 +189,5 @@ sequenceDiagram
   - **定时器防覆盖**：`flashBadge()` 通过 `badgeClearTimers: Map<string, ReturnType<typeof setTimeout>>` 按 `tabId`（或 `__global__`）管理清理定时器，连续多次收藏时先 `clearTimeout` 旧定时器，避免前一次的 2.6s 定时器提前抹掉最新状态徽章。
 - **Popup 弹窗**：
   - 打开即从本地缓存瞬时渲染分组列表，并将 `captureFaviconL2()` 与 `fetchPocketBaseGroups()` 解耦为独立异步流水线（远端拉取分组慢时绝不阻塞图标预览，图标抓取慢时也绝不阻塞分组切换与提交）。
-  - 支持编辑标题、选择分组（自动记住 `lastGroupId`）、填写可选环境标签与 6 色系（`ProjectEnvTone`）。
+  - 支持编辑标题、选择分组（自动记住 `lastGroupId`）与填写可选环境标签（按环境名称自动推断色系，零手动颜色选择下拉框）。
 - **PocketBase 记录格式**：`createPocketBaseBookmark()` 全面复用 `@ktab/shared` 的 `generatePbId()`、`midpointOrder()`（基于当前组末尾 `sort_order` 追加，不再混用 `Date.now()` 毫秒级大整数）、`deriveDeterministicBadge()`、`formatShortHost()` 与 `PB_FIELD_LIMITS`；若新账号尚无任何分组则自动创建合法 15 位 ID 的默认分组「常用工作台」（绝不写入伪 ID `'default'`）；当已作为二进制 `icon_file` 上传 WebP 图标时，`icon_value` 置空以避免单条记录双份冗余存储 Base64 字符串。

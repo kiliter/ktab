@@ -54,6 +54,8 @@ export interface KtabFetchFaviconReqPayload {
   requestId: string;
   url: string;
   size?: number;
+  /** 可选已知标签页 favIconUrl（支持 data:image/... 或 http(s)://...） */
+  fallbackFavIconUrl?: string;
   /** 是否允许在已授予 optional_host_permissions 时携带凭证抓取内网标题与图标 */
   allowIntranetFetch?: boolean;
 }

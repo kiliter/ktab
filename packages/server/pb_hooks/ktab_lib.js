@@ -498,6 +498,57 @@ function sha256Bytes(inputBytes) {
   return out;
 }
 
+function bytesToHex(bytes) {
+  if (!bytes || !bytes.length) return "";
+  const hex = new Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    const v = bytes[i] & 0xff;
+    hex[i] = (v < 16 ? "0" : "") + v.toString(16);
+  }
+  return hex.join("");
+}
+
+function sha256Hex(str) {
+  return bytesToHex(sha256Bytes(utf8ToBytes(String(str || ""))));
+}
+
+const PB_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+let pbIdSeq = 0;
+
+/**
+ * 生成合法的 15 位小写字母数字 PocketBase 记录 ID（/^[a-z0-9]{15}$/）
+ * 采用 SHA-256 熵扩展 + 拒绝采样（byte < 252）消除 256 % 36 取模偏差
+ */
+function generatePbId(security) {
+  const chars = [];
+  let round = 0;
+  while (chars.length < 15) {
+    pbIdSeq = (pbIdSeq + 1) & 0x7fffffff;
+    const seed =
+      (security && typeof security.randomString === "function"
+        ? security.randomString(32)
+        : String(Math.random())) +
+      ":" +
+      Date.now() +
+      ":" +
+      pbIdSeq +
+      ":" +
+      round++;
+    const digest = sha256Bytes(utf8ToBytes(seed));
+    for (let i = 0; i < digest.length && chars.length < 15; i++) {
+      const b = digest[i] & 0xff;
+      if (b < 252) {
+        chars.push(PB_ID_ALPHABET[b % 36]);
+      }
+    }
+  }
+  return chars.join("");
+}
+
+function isValidPbId(id) {
+  return typeof id === "string" && /^[a-z0-9]{15}$/.test(id);
+}
+
 function hmacSha1Bytes(keyBytes, messageBytes) {
   const blockSize = 64;
   let key = keyBytes.slice();
@@ -903,40 +954,113 @@ function parseTagAttributes(tagStr) {
   return attrs;
 }
 
-function scoreIconCandidate(rel, type, sizes, href) {
+function extractMaxIconDimension(sizes, href) {
+  let maxDim = 0;
+  const src = String(sizes || "") + " " + String(href || "");
+  const re = /(\d{2,4})\s*x\s*(\d{2,4})/gi;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const w = parseInt(m[1], 10);
+    const h = parseInt(m[2], 10);
+    if (Number.isFinite(w) && Number.isFinite(h) && w === h && w <= 2048) {
+      if (w > maxDim) maxDim = w;
+    }
+  }
+  if (maxDim === 0) {
+    const nameDim = String(href || "").match(
+      /(?:icon|logo|apple-touch-icon)[-_](\d{2,4})\.(?:png|webp|avif)/i
+    );
+    if (nameDim && nameDim[1]) {
+      const d = parseInt(nameDim[1], 10);
+      if (d >= 16 && d <= 1024) maxDim = d;
+    }
+  }
+  return maxDim;
+}
+
+function scoreIconCandidate(rel, type, sizes, href, purpose) {
   const lowerRel = (rel || "").toLowerCase();
   const lowerType = (type || "").toLowerCase();
   const lowerHref = (href || "").toLowerCase();
+  const lowerPurpose = (purpose || "").toLowerCase();
+  const isMaskIcon = lowerRel.indexOf("mask-icon") !== -1;
+  const isMonochrome =
+    lowerPurpose.indexOf("monochrome") !== -1 &&
+    lowerPurpose.indexOf("any") === -1;
+  const isSvg =
+    lowerType.indexOf("svg") !== -1 || /\.svg([?#]|$)/i.test(lowerHref);
   let score = 10;
 
-  if (lowerType.indexOf("svg") !== -1 || /\.svg([?#]|$)/i.test(lowerHref)) {
-    score += 95;
+  if (isSvg) {
+    score += isMaskIcon || isMonochrome ? 25 : 105;
   }
-  if (lowerRel.indexOf("apple-touch-icon") !== -1) {
-    score += 80;
-  } else if (lowerRel.indexOf("icon") !== -1 && lowerRel.indexOf("mask-icon") === -1) {
+  if (
+    lowerRel.indexOf("apple-touch-icon") !== -1 ||
+    lowerRel.indexOf("fluid-icon") !== -1
+  ) {
+    score += 82;
+  } else if (lowerRel.indexOf("icon") !== -1 && !isMaskIcon) {
     score += 50;
-  } else if (lowerRel.indexOf("mask-icon") !== -1) {
-    score += 30;
+  } else if (isMaskIcon) {
+    score += 22;
   }
 
-  const sizeMatch = String(sizes || "").match(/(\d+)\s*x\s*(\d+)/i);
-  if (sizeMatch) {
-    const dim = parseInt(sizeMatch[1], 10);
-    if (dim >= 120 && dim <= 256) score += 35;
-    else if (dim >= 64) score += 25;
-    else if (dim >= 32) score += 12;
+  const maxDim = extractMaxIconDimension(sizes, lowerHref);
+  if (maxDim >= 180 && maxDim <= 1024) score += 48;
+  else if (maxDim >= 120 && maxDim < 180) score += 38;
+  else if (maxDim >= 96) score += 28;
+  else if (maxDim >= 64) score += 18;
+  else if (maxDim >= 48) score += 8;
+  else if (maxDim > 0 && maxDim <= 24) score -= 18;
+  else if (maxDim > 24 && maxDim <= 36) score -= 6;
+
+  if (
+    lowerPurpose.indexOf("monochrome") !== -1 &&
+    lowerPurpose.indexOf("any") === -1
+  ) {
+    score -= 40;
   }
 
   if (/\.webp([?#]|$)/i.test(lowerHref) || lowerType.indexOf("webp") !== -1) {
     score += 18;
   } else if (/\.png([?#]|$)/i.test(lowerHref) || lowerType.indexOf("png") !== -1) {
-    score += 15;
+    score += 16;
   } else if (/\.ico([?#]|$)/i.test(lowerHref)) {
     score += 4;
   }
 
   return score;
+}
+
+function extractManifestIconCandidates(rawManifestJson, baseParsed) {
+  if (!rawManifestJson || !baseParsed) return [];
+  try {
+    const parsed = JSON.parse(String(rawManifestJson));
+    if (!parsed || !Array.isArray(parsed.icons)) return [];
+    const out = [];
+    const seen = Object.create(null);
+    for (let i = 0; i < parsed.icons.length; i++) {
+      const item = parsed.icons[i];
+      if (!item || typeof item.src !== "string" || !item.src.trim()) continue;
+      const resolved = resolveRelativeUrl(baseParsed, item.src.trim());
+      if (!resolved || seen[resolved]) continue;
+      seen[resolved] = true;
+      out.push({
+        url: resolved,
+        score: scoreIconCandidate(
+          "icon",
+          item.type,
+          item.sizes,
+          item.src,
+          item.purpose
+        ),
+      });
+    }
+    out.sort((a, b) => b.score - a.score);
+    return out;
+  } catch (_) {
+    return [];
+  }
 }
 
 function extractHtmlMeta(html, baseParsed) {
@@ -964,12 +1088,18 @@ function extractHtmlMeta(html, baseParsed) {
   }
 
   const candidates = [];
+  let manifestUrl = "";
   const linkRe = /<link\b[^>]*>/gi;
   let lm;
   while ((lm = linkRe.exec(snippet)) !== null) {
     const attrs = parseTagAttributes(lm[0]);
     const rel = (attrs.rel || "").toLowerCase();
     if (!attrs.href) continue;
+    if (!manifestUrl && /\bmanifest\b/.test(rel)) {
+      const resolvedMf = resolveRelativeUrl(baseParsed, attrs.href);
+      if (resolvedMf) manifestUrl = resolvedMf;
+      continue;
+    }
     if (rel.indexOf("icon") !== -1 || rel.indexOf("apple-touch-icon") !== -1) {
       const resolved = resolveRelativeUrl(baseParsed, attrs.href);
       if (resolved) {
@@ -982,12 +1112,30 @@ function extractHtmlMeta(html, baseParsed) {
   }
 
   candidates.sort((a, b) => b.score - a.score);
-  const iconUrl =
-    candidates.length > 0 ? candidates[0].url : baseParsed.origin + "/favicon.ico";
+  const orderedUrls = [];
+  const seen = Object.create(null);
+  function pushUnique(u) {
+    if (u && !seen[u]) {
+      seen[u] = true;
+      orderedUrls.push(u);
+    }
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    pushUnique(candidates[i].url);
+  }
+  const defaultFavicon = baseParsed.origin + "/favicon.ico";
+  const rootAppleTouch = baseParsed.origin + "/apple-touch-icon.png";
+  const iconUrl = candidates.length > 0 ? candidates[0].url : defaultFavicon;
+  if (candidates.length === 0 || candidates[0].score < 110) {
+    pushUnique(rootAppleTouch);
+  }
+  pushUnique(defaultFavicon);
 
   return {
     title: title || baseParsed.hostname,
     iconUrl,
+    iconCandidates: orderedUrls,
+    manifestUrl,
   };
 }
 
@@ -1191,6 +1339,10 @@ module.exports = {
   base32ToBytes,
   sha1Bytes,
   sha256Bytes,
+  bytesToHex,
+  sha256Hex,
+  generatePbId,
+  isValidPbId,
   hmacSha1Bytes,
   generateTotpCode,
   verifyTotpCode,
@@ -1202,6 +1354,7 @@ module.exports = {
   resolveRelativeUrl,
   decodeHtmlEntities,
   extractHtmlMeta,
+  extractManifestIconCandidates,
   decodeCborValue,
   parseAuthenticatorData,
   parseAttestationObject,

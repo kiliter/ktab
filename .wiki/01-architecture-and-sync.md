@@ -135,17 +135,18 @@ flowchart LR
 flowchart TD
   Start["用户输入 URL / 快捷收藏"] --> L1{"L1 离线官方品牌库<br/>116 个精选原版 SVG/PNG/ICO<br/>O(1) 索引 + 域名/词边界相关性打分"}
   L1 -->|"0ms 命中"| Done1["iconType='brand'<br/>sourceTag='L1 品牌库'"]
-  L1 -->|"未命中"| L2{"L2 Chrome 扩展桥接<br/>KTAB_FETCH_FAVICON_REQ<br/>/_favicon/ + 可选内网带凭证抓取"}
-  L2 -->|"命中且压缩 WebP <=128px"| Done2["iconType='uploaded'<br/>sourceTag='L2 扩展缓存 / L2 内网抓包'"]
+  L1 -->|"未命中"| L2{"L2 Chrome 扩展双速高清桥接<br/>KTAB_FETCH_FAVICON_REQ<br/>data:image + <head>/manifest 高清升级 + /_favicon/ 哨兵去灰地球"}
+  L2 -->|"SVG 无损保留 / 位图压缩 WebP <=256px"| Done2["iconType='uploaded'<br/>sourceTag='L2 扩展缓存 / L2 内网抓包'"]
   L2 -->|"未安装扩展或未命中"| CheckNet{"是否为私网/内网地址?"}
   CheckNet -->|"是私网 IP / .local / localhost"| L4
-  CheckNet -->|"公网地址且已配置 serverUrl"| L3{"L3 PocketBase 云端抓取<br/>POST /api/ktab/fetch-meta<br/>(超时自动回退 CF Worker)"}
-  L3 -->|"命中图标并压缩 WebP"| Done3["iconType='uploaded'<br/>sourceTag='L3 云端兜底'"]
+  CheckNet -->|"公网地址且已配置 serverUrl"| L3{"L3 PocketBase 云端抓取<br/>POST /api/ktab/fetch-meta<br/>(<head> + manifest 512px 多候选探测，超时回退 CF Worker)"}
+  L3 -->|"SVG 无损保留 / 位图压缩 WebP <=256px"| Done3["iconType='uploaded'<br/>sourceTag='L3 云端兜底'"]
   L3 -->|"失败或无图标"| L4["L4 确定性首字徽章<br/>deriveFallbackLetters + 哈希色板<br/>sourceTag='L4 首字徽章'<br/>（支持编辑器内 Ctrl+V 贴图）"]
 ```
 
-- **客户端图像压缩规范（`compressImageToWebP`）**：
-  - 站点图标统一压缩为 WebP，最大边长 `<= 128px`；
+- **高清图标择优与客户端压缩规范（`compressImageToWebP`）**：
+  - 优先提取站点 `<head>` 与 `manifest.webmanifest` 中的彩色矢量 `image/svg+xml`（**无损原样保留矢量 DataURL，严禁经 `<canvas>` 栅格化降级**）、`180×180` `apple-touch-icon` 及 `192×192` / `512×512` PWA 高清大图（自动降权纯黑剪影 `mask-icon` 与 `purpose="monochrome"`，惩罚 `<=32px` 标签栏小图）；
+  - 位图站点图标统一压缩为 Retina 高清 WebP，最大边长 **`<= 256px`**（quality `0.92`，使用 `Math.min(1, 256 / maxDim)` 绝不放大低分原图）；
   - 用户上传自定义壁纸压缩为全尺寸 WebP（`<= 1920px`）+ 列表缩略图（`480px`）；
   - 同步给扩展用于 0ms 防白屏的极小模糊预览图压缩至 `64px` WebP。
-- **扩展端独立抓图与直传**：Chrome 扩展在右键「收藏到 ktab」和 Popup 场景下，直接复用 L2 `/_favicon/` + `OffscreenCanvas` WebP 压缩链路并上传至 PocketBase（详见 [`04-extension-and-bridge.md`](./04-extension-and-bridge.md)）。
+- **扩展端双速抓图与直传**：Chrome 扩展在「快捷收藏」已开标签页列表走零网络快速预览，在保存书签、右键「收藏到 ktab」和 Popup 场景下自动对 `<128px` 标签栏小图执行同源高清升级并输出 `<= 256px` WebP（或无损 SVG）直传 PocketBase（详见 [`04-extension-and-bridge.md`](./04-extension-and-bridge.md)）。

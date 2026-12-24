@@ -101,6 +101,20 @@ export function loadGojaHook(filename) {
 
 const JSON_FIELDS = new Set(["history", "environments", "appearance", "engines"]);
 
+function sortJsonKeysLikeGoMarshal(val) {
+  if (Array.isArray(val)) {
+    return val.map(sortJsonKeysLikeGoMarshal);
+  }
+  if (val && typeof val === "object") {
+    const sorted = {};
+    for (const k of Object.keys(val).sort()) {
+      sorted[k] = sortJsonKeysLikeGoMarshal(val[k]);
+    }
+    return sorted;
+  }
+  return val;
+}
+
 export function installGojaGlobals() {
   globalThis.toString = (val) => {
     if (Array.isArray(val)) return Buffer.from(val).toString("utf8");
@@ -128,6 +142,9 @@ export class MockRecord {
   }
 
   set(key, val) {
+    if (key === "id" && typeof val === "string" && val) {
+      this.id = val;
+    }
     this._data[key] = val;
   }
 
@@ -159,7 +176,11 @@ export class MockRecord {
     const val = this._data[key];
     if (val === undefined || val === null) return "";
     if (JSON_FIELDS.has(key)) {
-      return typeof val === "string" ? val : JSON.stringify(val);
+      const normalized =
+        typeof val === "string"
+          ? JSON.stringify(sortJsonKeysLikeGoMarshal(JSON.parse(val)))
+          : JSON.stringify(sortJsonKeysLikeGoMarshal(val));
+      return normalized;
     }
     return String(val);
   }
@@ -188,8 +209,12 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
   const collections = new Map([
     ["users", new MockCollection("users")],
     ["groups", new MockCollection("groups")],
+    ["bookmarks", new MockCollection("bookmarks")],
+    ["wallpapers", new MockCollection("wallpapers")],
+    ["user_settings", new MockCollection("user_settings")],
     ["totp_secrets", new MockCollection("totp_secrets")],
     ["passkeys", new MockCollection("passkeys")],
+    ["agent_tokens", new MockCollection("agent_tokens")],
     ["system_webdav", new MockCollection("system_webdav")],
     ["system_update", new MockCollection("system_update")],
   ]);
@@ -254,12 +279,26 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
       if (!found) throw new Error(`Record not found: ${colName} ${field}=${value}`);
       return found;
     },
-    findRecordsByFilter(colName, filter) {
-      const list = [...(tables.get(colName) || [])];
+    findRecordsByFilter(colName, filter, sort, limit, offset, params) {
+      let list = [...(tables.get(colName) || [])];
       if (filter === "enabled = true") {
-        return list.filter((r) => r.getBool("enabled"));
+        list = list.filter((r) => r.getBool("enabled"));
+      } else if (typeof filter === "string" && filter.includes("user = {:uid}") && params && params.uid !== undefined) {
+        list = list.filter((r) => r.getString("user") === String(params.uid));
       }
-      return list.reverse();
+      if (typeof sort === "string" && sort.startsWith("sort_order")) {
+        list.sort((a, b) => a.getFloat("sort_order") - b.getFloat("sort_order"));
+      } else {
+        list.reverse();
+      }
+      if (typeof limit === "number" && limit > 0) {
+        const start = typeof offset === "number" && offset > 0 ? offset : 0;
+        list = list.slice(start, start + limit);
+      }
+      return list;
+    },
+    runInTransaction(fn) {
+      return fn(app);
     },
     createBackup(ctx, name) {
       // Strictly reproduce PocketBase Go `context.WithTimeout(ctx, ...)` panic on nil ctx!
@@ -381,7 +420,7 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
     },
   };
 
-  function makeEvent({ auth = null, body = {}, pathParams = {}, headers = {} } = {}) {
+  function makeEvent({ auth = null, body = {}, pathParams = {}, headers = {}, query = {} } = {}) {
     const resHeaders = new Map();
     const res = {
       status: 0,
@@ -400,12 +439,21 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
         },
         header: {
           get(k) {
-            return headers[k] || headers[k.toLowerCase()] || "";
+            const target = String(k || "").toLowerCase();
+            for (const [hk, hv] of Object.entries(headers)) {
+              if (hk.toLowerCase() === target) return hv;
+            }
+            return "";
           },
+        },
+        url: {
+          rawQuery: Object.entries(query)
+            .map(([qk, qv]) => `${encodeURIComponent(qk)}=${encodeURIComponent(String(qv))}`)
+            .join("&"),
         },
       },
       requestInfo() {
-        return { body };
+        return { body, query };
       },
       response: {
         header() {

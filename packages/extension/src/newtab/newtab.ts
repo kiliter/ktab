@@ -248,13 +248,14 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
     }
 
     case BRIDGE_MESSAGE_TYPES.FETCH_FAVICON_REQ: {
-      const { requestId, url, size, allowIntranetFetch } = msg.payload;
+      const { requestId, url, size, fallbackFavIconUrl, allowIntranetFetch } = msg.payload;
       let res: RuntimeFetchFaviconRes;
       try {
         res = await chrome.runtime.sendMessage<RuntimeFetchFaviconReq, RuntimeFetchFaviconRes>({
           kind: 'EXT_FETCH_FAVICON',
           url,
           size,
+          fallbackFavIconUrl,
           allowIntranetFetch,
         });
       } catch (err) {
