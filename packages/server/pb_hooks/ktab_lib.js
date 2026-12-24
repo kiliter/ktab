@@ -498,6 +498,57 @@ function sha256Bytes(inputBytes) {
   return out;
 }
 
+function bytesToHex(bytes) {
+  if (!bytes || !bytes.length) return "";
+  const hex = new Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    const v = bytes[i] & 0xff;
+    hex[i] = (v < 16 ? "0" : "") + v.toString(16);
+  }
+  return hex.join("");
+}
+
+function sha256Hex(str) {
+  return bytesToHex(sha256Bytes(utf8ToBytes(String(str || ""))));
+}
+
+const PB_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+let pbIdSeq = 0;
+
+/**
+ * 生成合法的 15 位小写字母数字 PocketBase 记录 ID（/^[a-z0-9]{15}$/）
+ * 采用 SHA-256 熵扩展 + 拒绝采样（byte < 252）消除 256 % 36 取模偏差
+ */
+function generatePbId(security) {
+  const chars = [];
+  let round = 0;
+  while (chars.length < 15) {
+    pbIdSeq = (pbIdSeq + 1) & 0x7fffffff;
+    const seed =
+      (security && typeof security.randomString === "function"
+        ? security.randomString(32)
+        : String(Math.random())) +
+      ":" +
+      Date.now() +
+      ":" +
+      pbIdSeq +
+      ":" +
+      round++;
+    const digest = sha256Bytes(utf8ToBytes(seed));
+    for (let i = 0; i < digest.length && chars.length < 15; i++) {
+      const b = digest[i] & 0xff;
+      if (b < 252) {
+        chars.push(PB_ID_ALPHABET[b % 36]);
+      }
+    }
+  }
+  return chars.join("");
+}
+
+function isValidPbId(id) {
+  return typeof id === "string" && /^[a-z0-9]{15}$/.test(id);
+}
+
 function hmacSha1Bytes(keyBytes, messageBytes) {
   const blockSize = 64;
   let key = keyBytes.slice();
@@ -1191,6 +1242,10 @@ module.exports = {
   base32ToBytes,
   sha1Bytes,
   sha256Bytes,
+  bytesToHex,
+  sha256Hex,
+  generatePbId,
+  isValidPbId,
   hmacSha1Bytes,
   generateTotpCode,
   verifyTotpCode,

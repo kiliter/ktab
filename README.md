@@ -18,6 +18,8 @@ ktab/
 ├── Dockerfile           # 生产级多阶段一体化单容器镜像（内置 /pb/defaults 与 /pb/entrypoint.sh 进程守护器）
 ├── docker-compose.yml   # 生产级单目录挂载（pb_data）一键部署编排
 ├── .wiki/               # 工程知识库（架构、UI/性能预算、服务端规范、扩展桥接、踩坑红线、ADR、迭代台账）
+├── skills/
+│   └── ktab-agent/      # 纯 curl 调用 /api/ktab/agent/{workspace,apply} 的本地 AI Agent 编排 SKILL.md
 ├── packages/
 │   ├── shared/          # @ktab/shared：跨端 Schema、15位 PB ID 生成、Fractional 排序、LWW+Tombstone 合并、Bridge 协议、URL 工具
 │   ├── web/             # @ktab/web：Local-First React + Tailwind v4 PWA 前端（含在线更新设置与静态缓存刷新检测）

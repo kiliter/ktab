@@ -213,3 +213,49 @@ test("Online OTA Update & Static Asset Cache Refresh Banner guard: zero backdrop
   assert.match(sw, /\/version\.json/, "Service Worker must bypass caching for live /version.json probes");
   assert.match(sw, /PURGE_CACHES/, "Service Worker must support PURGE_CACHES message");
 });
+
+test("Agent Token UI & Server Brand Catalog parity guard: ConfirmDialog revocation, zero backdrop-filter, and 100% brand icon parity", async () => {
+  const accountTab = readWebFile("components/settings/AccountTab.tsx");
+  assert.match(
+    accountTab,
+    /flex-1 min-h-0 flex flex-col overflow-hidden[\s\S]*?shrink-0[\s\S]*?flex-1 min-h-0 overflow-y-auto/,
+    "AccountTab top account summary card must stay pinned (shrink-0) above the independent scrollable body"
+  );
+
+  const section = readWebFile("components/settings/account/AgentTokenSection.tsx");
+  assert.match(section, /onRequestConfirm/, "Revoking an Agent Token must require ConfirmDialog");
+  assert.equal(/window\.confirm/.test(section), false, "AgentTokenSection must never call window.confirm");
+  assert.equal(/backdrop-blur/.test(section), false, "AgentTokenSection must maintain zero backdrop-filter");
+  assert.equal(/animate-ping|animate-pulse/.test(section), false, "AgentTokenSection must maintain zero infinite animations");
+  assert.match(section, /useTimeoutRef/, "AgentTokenSection must use leak-free useTimeoutRef");
+
+  const webCatalog = await import("../src/data/brandIcons.ts");
+  const { loadGojaHook } = await import("../../server/tests/pbHarness.mjs");
+  const serverCatalog = loadGojaHook("ktab_brand_catalog.js");
+
+  assert.equal(
+    serverCatalog.BRAND_ICONS.length,
+    webCatalog.BRAND_ICONS.length,
+    "Server ktab_brand_catalog.js must stay 100% in sync with web brandIcons.ts"
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(serverCatalog.BRAND_ICONS)),
+    JSON.parse(JSON.stringify(webCatalog.BRAND_ICONS))
+  );
+
+  const probeInputs = [
+    "https://chatgpt.com",
+    "https://www.baidu.com",
+    "https://www.npmjs.com",
+    "http://192.168.1.10:8123",
+    "https://192.168.1.10:8006",
+    "http://192.168.1.10:8080",
+    "https://claude.ai Claude AI",
+    "https://internal-unknown-system.corp.example",
+  ];
+  for (const input of probeInputs) {
+    const webHit = webCatalog.matchBrandIcon(input)?.slug ?? null;
+    const srvHit = serverCatalog.matchBrandIcon(input)?.slug ?? null;
+    assert.equal(srvHit, webHit, `Brand matcher mismatch on input: ${input}`);
+  }
+});

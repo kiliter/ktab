@@ -24,3 +24,10 @@ export {
   fetchAdminUsers,
   type AdminUserItem,
 } from './adminUsersClient';
+export {
+  createAgentToken,
+  fetchAgentTokens,
+  revokeAgentToken,
+  type AgentTokenItem,
+  type CreatedAgentTokenResult,
+} from './agentTokenClient';

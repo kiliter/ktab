@@ -19,6 +19,8 @@
 | [ADR-009](#adr-009--持久双缓冲-gpu-壁纸池--零离屏滤镜渲染管线) | 持久双缓冲 GPU 壁纸池 + 零离屏滤镜管线 | 已锁定 | 废除 `clip-path`/`mix-blend-mode`/卡片 `blur`/`drop-shadow`，锁定 60/120fps |
 | [ADR-010](#adr-010--本地开发与调试端口统一固定为-5178禁-5173) | 本地开发端口统一固定为 `5178` | 已锁定 | 全仓禁用默认 `5173`，统一固定 `http://localhost:5178` |
 | [ADR-011](#adr-011--放弃透明毛玻璃材质全面升级高定-18k-香槟烫金实体卡片体系) | 放弃透明毛玻璃，全面升级 18K 香槟烫金实体材质 | 已锁定 | 前景全面 `backdrop-filter: none`，亮态珠光白瓷+暗态哑光曜石黑 + 18K 烫金流光 |
+| [ADR-012](#adr-012--容器内轻量-entrypointsh-进程守护--pb_dataota-持久化原子在线热更新免-dockersock) | 容器内轻量 `entrypoint.sh` 守护 + `pb_data/ota` 在线热更 | 已采纳 | 免 `docker.sock` 原地热升级、8s 健康自检回滚与四重静态缓存刷新提示 |
+| [ADR-013](#adr-013--基于-sha-256-独立-agent-访问令牌--默认-merge-防误删熔断的纯-curl--skill-工作台编排体系) | 独立 Agent 访问令牌 + 默认 Merge 防毁熔断纯 `curl` Skill | 已采纳 | 零独立 CLI，基于 `ktab_pat_` 作用域隔离令牌 + `workspace`/`apply` 双接口 + `SKILL.md` |
 
 ---
 
@@ -176,3 +178,20 @@
 - **影响与约束**：
   - 生产部署仅需挂载 `./pb_data:/pb/pb_data` 单目录，保持单容器 PocketBase + 宿主机 Lucky 反代红线不变；
   - 顶栏更新提示点与静态资源刷新胶囊严禁使用 `animate-ping`/`animate-pulse` 或定时高频轮询，维持工作台空闲态 `0` 无限动画与 `0` 新标签页额外 GitHub 请求。
+
+---
+
+## ADR-013 · 基于 SHA-256 独立 Agent 访问令牌 + 默认 Merge 防误删熔断的纯 `curl` + Skill 工作台编排体系
+
+- **状态**：已采纳（Accepted · 2026-12-24 · v1.3.0）
+- **背景与问题**：用户希望让本机 AI Agent（如 Antigravity、Claude Code、Codex 等）能够自动读取并管理 `ktab` 的空间分组、书签节点、项目多环境与底部 Dock 固定项，但明确要求**不维护独立重型 CLI 二进制/包**（仅提供服务端接口 + 纯 `curl` `SKILL.md`），同时必须严格保证多用户隔离，且绝不能因大模型偶发生成局部 JSON 载荷就在覆盖收敛时把用户既有书签数据清空搞崩。
+- **最终决策**：
+  1. **最小权限 `ktab_pat_` 访问令牌（仅存 SHA-256 摘要）**：新增 `agent_tokens` 表（禁用全部通用 Collection API 规则），在「设置 → 账号与安全」（顶部账号卡片 `shrink-0` 固定不滚动）提供一次性明文生成与二次确认吊销；该令牌**仅允许访问 `/api/ktab/agent/{workspace,apply}`**，且与 PocketBase 登录会话 JWT 严格互不混用，即使令牌泄露也无法修改账号密码、Passkey/TOTP、成员管理或系统更新/备份设置。
+  2. **双接口极简契约 + 服务端同源 116 品牌图标匹配**：`GET /api/ktab/agent/workspace` 一次性返回当前用户分组、节点、多环境、Dock 固定列表及 116 款 `brandIcons`；`POST /api/ktab/agent/apply` 在服务端复用与前端 `brandIcons.ts` 100% 同源（单测强校验）的词边界安全匹配器自动指派官方品牌图标或 L4 首字徽章，所有删除统一走 Tombstone 软删除（`deleted_at_ms = updated_at_ms = now`）并通过 PocketBase SSE 毫秒级同步至已打开页面。
+  3. **默认 `mode: "merge"` + 多层防数据干崩熔断门禁**：默认增量幂等合并（未列出的分组、节点、用户已上传自定义 WebP 图标/壁纸与既有 Dock 固定项 100% 保留）；严禁跨用户 ID 读写（`403`）、严禁复用已软删 Tombstone ID、严禁删空最后一个活跃分组、非空分组删除默认 `409` 拦截；当 `mode: "sync"` 或 `pruneBookmarks: true` 将隐式软删除 `>= 3` 个节点、`>= 50%` 现有节点或含节点的分组且未显式携带 `confirmMassDelete: true` 时，在写库前直接 `HTTP 409` 熔断并返回 `impactPreview`；配合 `skills/ktab-agent/SKILL.md` 强制执行 `Read → dryRun: true → Apply → Verify` 四步闭环。
+- **被否决的备选方案**：
+  - 编写并分发独立 Node/Go CLI 工具：增加用户每台电脑的安装与版本同步负担，而所有现代系统均自带 `curl`，配合结构化 `SKILL.md` 即可零依赖开箱即用。
+  - 直接让 AI Agent 复用浏览器登录 JWT 调用 PocketBase 原生 `/api/collections/bookmarks/records`：JWT 权限过大（可操作安全设置/管理接口）且存在过期刷新问题，同时 Agent 需自行处理 15 位 ID、Fractional `sortOrder`、品牌图标匹配、Tombstone 软删除与 `user_settings.appearance.dockBookmarkIds` 并发合并，极易写坏结构。
+  - `apply` 默认按全量声明式替换（未传即删）：大模型在执行“帮我加一个节点”指令时极易只传增量节点，若默认全量替换会瞬间软删除全部存量数据。
+- **影响与约束**：
+  - 前端 `packages/web/src/data/brandIcons.ts` 后续增删品牌图标时，必须同步更新 `packages/server/pb_hooks/ktab_brand_catalog.js`（由 `ui-regression-guards.test.mjs` 自动守卫一致性）。

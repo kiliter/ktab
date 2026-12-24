@@ -609,6 +609,7 @@ export function App() {
 
   const handleSessionEstablished = useCallback(
     (session: UserSession, isSetupAdmin: boolean) => {
+      setSettingsUpdatedAtMs(0);
       void setMeta('lastSyncAtMs', 0).finally(() => {
         setUserSession(session);
         setBootPhase('ready');

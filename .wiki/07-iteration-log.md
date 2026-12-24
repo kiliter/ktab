@@ -11,6 +11,25 @@
 
 ---
 
+## v1.3.0 — 本地 AI Agent 访问令牌（API Token）、防误删声明式工作台编排接口与纯 `curl` `ktab-agent` Skill（2026-12-24）
+
+- **迭代目标**：在不引入独立 CLI 的前提下，为 `ktab` 新增面向本地 AI Agent 的一次性访问令牌管理（设置 → 账号与安全，顶部账号信息卡固定不随列表滚动）、纯 Token 鉴权的 `GET /api/ktab/agent/workspace` 与多层防数据损毁 `POST /api/ktab/agent/apply` 声明式幂等接口，以及配套纯 `curl` 调用的 `ktab-agent` `SKILL.md`（入库并同步安装至本机 `~/.gemini/config/skills/`）。
+- **核心变更**：
+  - `[server/agent-api]` 新建 [`1700000004_agent_tokens.js`](../packages/server/pb_migrations/1700000004_agent_tokens.js)、[`ktab_agent.js`](../packages/server/pb_hooks/ktab_agent.js) 与 [`ktab_brand_catalog.js`](../packages/server/pb_hooks/ktab_brand_catalog.js)，更新 [`ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js) 与 [`main.pb.js`](../packages/server/pb_hooks/main.pb.js)：
+    - 新增 `agent_tokens` 表（全规则 `null` 封闭通用 Collection API，仅落盘 `hidden: true` 的 SHA-256 哈希），提供登录态下的 `GET/POST/DELETE /api/ktab/auth/agent-tokens`（签发一次性 `ktab_pat_<40位随机串>`、支持有效期与跨用户隔离吊销）及 IP 失败限流；
+    - 新增 `GET /api/ktab/agent/workspace`（返回当前账号分组、节点、多环境、底部 Dock 固定列表及 116 款 `brandIcons`，支持 `?icons=none`）与 `POST /api/ktab/agent/apply`（默认 `mode: "merge"` 增量幂等合并、服务端 116 款内置品牌图标自动词边界匹配与 L4 首字徽章兜底、`renameTo` 幂等改名、Tombstone 软删除同步、`dryRun: true` 零写入预演、跨用户 ID `403` 拦截、非空分组 `409` 保护、最后活跃分组保护及 `mode: "sync"` 大规模隐式删除 `409 MASS_DELETE_CIRCUIT_BREAKER` 熔断器）。
+  - `[web/account-ui & sync]` 新建 [`agentTokenClient.ts`](../packages/web/src/auth/agentTokenClient.ts) 与 [`AgentTokenSection.tsx`](../packages/web/src/components/settings/account/AgentTokenSection.tsx)，更新 [`webauthnClient.ts`](../packages/web/src/auth/webauthnClient.ts)、[`AccountTab.tsx`](../packages/web/src/components/settings/AccountTab.tsx)、[`SettingsModal.tsx`](../packages/web/src/components/SettingsModal.tsx)、[`syncEngine.ts`](../packages/web/src/sync/syncEngine.ts) 与 [`App.tsx`](../packages/web/src/App.tsx)：
+    - 在「设置 → 账号与安全」新增 AI Agent 访问令牌面板（支持备注名、有效期、一次性明文展示、一键复制明文与一键复制 Skill 环境变量、`ConfirmDialog` 二次确认吊销），并将顶部当前账号概览卡片升级为 `shrink-0` 固定头栏（下方安全面板独立滚动不遮挡不滚出）；
+    - 为 `syncEngine.ts` 冲洗 `user_settings` Outbox 增加 `remoteTs > item.updatedAtMs` LWW 新旧守卫，防止旧离线缓存回盖服务端由 Agent API 新写入的 `dockBookmarkIds`。
+  - `[skill]` 新建 [`skills/ktab-agent/SKILL.md`](../skills/ktab-agent/SKILL.md)（同步更新 [`.dockerignore`](../.dockerignore)）并安装至本机 `~/.gemini/config/skills/ktab-agent/SKILL.md`：固化纯 `curl` 的 `读取 → dryRun 预演 → merge 提交 → 回读校验` 标准流程与防误删红线。
+  - `[test]` 新建 [`ktab_agent.test.mjs`](../packages/server/tests/ktab_agent.test.mjs) 与 [`agent-token-client.test.ts`](../packages/web/tests/agent-token-client.test.ts)，增强 [`pbHarness.mjs`](../packages/server/tests/pbHarness.mjs)（模拟 Go `json.Marshal` 递归字典序排键与参数化用户过滤）及 [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)（前后端 116 款品牌图标目录与 `matchBrandIcon` 100% 一致性守卫、`AccountTab` 顶部卡片固定布局守卫）。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **79/79** 通过：`shared` 38 + `server` 23 + `web` 18）、`pnpm run build`（`shared` / `web` / `extension` 0 错误）、`@ktab/cf-worker` `tsc --noEmit` 0 错误、全部服务端迁移与 Hooks 通过 `node --check`。
+  - 真实 PocketBase v0.25.9 容器 `curl` + 浏览器 `5178` 端到端实测：验证原始 `agent_tokens` 集合 `403` 封闭、一次性 `ktab_pat_` 令牌签发与吊销后即时 `401`、`GET/POST /api/ktab/agent/{workspace,apply}` 双用户隔离（跨用户 ID `403`）、二次提交 `changed: false` 严格幂等、大规模同步熔断 `409`、浏览器「账号与安全」顶部账号卡片滚动位移 `0px`、一次性明文复制与二次确认吊销交互及底部 Dock 同步渲染（`0` ConsoleError）。
+- **关联文档更新**：[`.wiki/README.md`](./README.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-35`）、[`06-adr-decisions.md`](./06-adr-decisions.md)（`ADR-013`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.2.9 — 默认开启 WebAuthn Passkey 留空零配置自动适配模式与纯 IP 中文排障提示（2026-12-24）
 
 - **迭代目标**：将 WebAuthn `KTAB_RP_ID` / `KTAB_RP_ORIGINS` 默认升级为**留空零配置自动适配模式**（免改 `.env` 同时兼容本机 `localhost:5178` / `localhost:8090` 与任意 Lucky 反代 HTTPS 多域名），根治 `127.0.0.1` 纯 IP 报英文 `This is an invalid domain.` 及 `http://localhost:8090` 报 `未授权的 WebAuthn Origin` 的问题。

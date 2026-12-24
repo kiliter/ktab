@@ -368,7 +368,6 @@ export class KtabSyncEngine {
 
     if (item.collection === PB_COLLECTIONS.userSettings) {
       const payload = item.payload as OutboxPayloadMap['user_settings'];
-      const existingId = await getMeta<string>(USER_SETTINGS_ID_META_KEY);
       const body = {
         user: userId,
         appearance: payload.appearance,
@@ -376,18 +375,16 @@ export class KtabSyncEngine {
         schema_version: 2,
         updated_at_ms: item.updatedAtMs,
       };
-      if (existingId && isValidPbId(existingId)) {
-        try {
-          await this.pb.collection(PB_COLLECTIONS.userSettings).update(existingId, body);
-          return;
-        } catch {
-          // recreate if deleted
-        }
-      }
       const existingList = await this.pb.collection(PB_COLLECTIONS.userSettings).getList(1, 1);
       if (existingList.items[0]) {
-        await setMeta(USER_SETTINGS_ID_META_KEY, existingList.items[0].id);
-        await this.pb.collection(PB_COLLECTIONS.userSettings).update(existingList.items[0].id, body);
+        const remoteRec = existingList.items[0];
+        await setMeta(USER_SETTINGS_ID_META_KEY, remoteRec.id);
+        // LWW guard: never overwrite newer server user_settings (e.g. dockBookmarkIds updated via Agent API) with stale offline outbox item!
+        const remoteTs = Number(remoteRec.updated_at_ms ?? 0);
+        if (remoteTs > item.updatedAtMs) {
+          return;
+        }
+        await this.pb.collection(PB_COLLECTIONS.userSettings).update(remoteRec.id, body);
       } else {
         const created = await this.pb.collection(PB_COLLECTIONS.userSettings).create(body);
         await setMeta(USER_SETTINGS_ID_META_KEY, created.id);

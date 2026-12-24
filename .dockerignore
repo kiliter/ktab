@@ -25,6 +25,7 @@ packages/server/.env.*
 demo
 demo-v1-snapshot
 .wiki
+skills
 *.tar.gz
 *.tar.gz.sha256
 *.zip
