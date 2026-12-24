@@ -492,3 +492,314 @@ test("Anti-wipe safeguards & user isolation: blocks cross-user IDs, non-empty gr
     env.cleanup();
   }
 });
+
+test("Cross-branch compatibility: GET workspace exposes read-only folders/folderId, and POST apply scrubs orphaned folders & gridPositions and aligns Link terminology", () => {
+  const env = createMockPbEnv();
+  try {
+    const { alice } = bootstrapTwoUsers(env);
+    const { token } = issueTokenForUser(env, alice, "Folder Sync Agent");
+
+    // 1. Seed 2 groups ("前端研发", "旧版归档") and 4 bookmarks via apply
+    const seed = env.makeEvent({
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        groups: [
+          {
+            name: "前端研发",
+            bookmarks: [
+              { title: "InFolder Keep", url: "https://keep-folder.example.com" },
+              { title: "InFolder ToDelete", url: "https://del-folder.example.com" },
+              { title: "InFolder ToMove", url: "https://move-cross.example.com" },
+              { title: "Desktop Free", url: "https://desktop-free.example.com" },
+            ],
+          },
+          {
+            name: "旧版归档",
+            bookmarks: [
+              { title: "Legacy Doc", url: "https://legacy.example.com" },
+            ],
+          },
+          {
+            name: "目标新组",
+            bookmarks: [],
+          },
+        ],
+      },
+    });
+    agentHooks.handleAgentApply(seed.e, {
+      app: env.app,
+      security: env.security,
+      RecordCtor: env.RecordCtor,
+      lib,
+      catalog,
+    });
+    assert.equal(seed.res.status, 200);
+
+    const ws0 = seed.res.body.workspace;
+    const grpDev = ws0.groups.find((g) => g.name === "前端研发");
+    const grpLegacy = ws0.groups.find((g) => g.name === "旧版归档");
+    const grpTarget = ws0.groups.find((g) => g.name === "目标新组");
+
+    const bmKeep = ws0.bookmarks.find((b) => b.title === "InFolder Keep");
+    const bmDel = ws0.bookmarks.find((b) => b.title === "InFolder ToDelete");
+    const bmMove = ws0.bookmarks.find((b) => b.title === "InFolder ToMove");
+    const bmDesktop = ws0.bookmarks.find((b) => b.title === "Desktop Free");
+    const bmLegacy = ws0.bookmarks.find((b) => b.title === "Legacy Doc");
+
+    // 2. Simulate Web client saving user_settings with WorkspaceFolders and freeGrid gridPositions (Note: 0 Dock items so dockChanged will be false!)
+    const folderDevId = "ktabfld00000001";
+    const folderLegacyId = "ktabfld00000002";
+    const settingsCol = env.app.findCollectionByNameOrId("user_settings");
+    const settingsRec = new env.RecordCtor(settingsCol, {
+      id: "ktabset00000001",
+      user: alice.id,
+      appearance: {
+        wallpaperPreset: "custom",
+        customWallpaperUrl: "/wallpapers/sunset-clouds.jpg",
+        dockBookmarkIds: [],
+        folders: [
+          {
+            id: folderDevId,
+            groupId: grpDev.id,
+            title: "核心工具箱",
+            cols: 4,
+            rows: 4,
+            bookmarkIds: [bmKeep.id, bmDel.id, bmMove.id],
+            accent: "crimson",
+            sortOrder: 1500,
+            updatedAtMs: 1000,
+          },
+          {
+            id: folderLegacyId,
+            groupId: grpLegacy.id,
+            title: "归档文件夹",
+            cols: 3,
+            rows: 2,
+            bookmarkIds: [bmLegacy.id],
+            accent: "pure-gold",
+            sortOrder: 1000,
+            updatedAtMs: 1000,
+          },
+        ],
+        gridPositions: {
+          [`folder-item:${folderDevId}`]: { col: 0, row: 0 },
+          [`folder-item:${folderLegacyId}`]: { col: 2, row: 0 },
+          [bmDesktop.id]: { col: 5, row: 0 }, // Desktop free Link -> MUST be preserved
+          [bmKeep.id]: { col: 6, row: 0 }, // Inside surviving folder -> MUST be scrubbed from gridPositions
+          [bmDel.id]: { col: 7, row: 0 }, // Deleted -> MUST be scrubbed
+          [bmMove.id]: { col: 8, row: 0 }, // Moved across group -> MUST be scrubbed
+        },
+      },
+      schema_version: 2,
+      updated_at_ms: 1000,
+    });
+    env.app.save(settingsRec);
+
+    // 3. Verify GET /api/ktab/agent/workspace exposes read-only folders & bookmark.folderId
+    const getWs = env.makeEvent({
+      headers: { Authorization: `Bearer ${token}` },
+      query: { icons: "none" },
+    });
+    agentHooks.handleAgentGetWorkspace(getWs.e, { app: env.app, lib, catalog });
+    assert.equal(getWs.res.status, 200);
+    assert.equal(getWs.res.body.folders.length, 2);
+    assert.equal(getWs.res.body.summary.folderCount, 2);
+    assert.equal(
+      getWs.res.body.bookmarks.find((b) => b.id === bmKeep.id).folderId,
+      folderDevId
+    );
+    assert.equal(
+      getWs.res.body.bookmarks.find((b) => b.id === bmDesktop.id).folderId,
+      null
+    );
+
+    // 4. Execute apply (with 0 dock changes!):
+    //    - Soft-delete bmDel
+    //    - Move bmMove from "前端研发" to "目标新组"
+    //    - Cascade soft-delete group "旧版归档"
+    const applyClean = env.makeEvent({
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        cascadeDeleteBookmarks: true,
+        deleteGroups: [grpLegacy.id],
+        deleteBookmarks: [bmDel.id],
+        bookmarks: [
+          {
+            id: bmMove.id,
+            groupId: grpTarget.id,
+          },
+        ],
+      },
+    });
+    agentHooks.handleAgentApply(applyClean.e, {
+      app: env.app,
+      security: env.security,
+      RecordCtor: env.RecordCtor,
+      lib,
+      catalog,
+    });
+    assert.equal(applyClean.res.status, 200);
+    assert.equal(applyClean.res.body.stats.dockChanged, false);
+    assert.equal(applyClean.res.body.stats.foldersChanged, true);
+    assert.equal(applyClean.res.body.stats.gridPositionsChanged, true);
+
+    // Verify persisted user_settings was updated & updated_at_ms advanced despite dockChanged === false!
+    assert.ok(settingsRec.getFloat("updated_at_ms") > 1000);
+    const savedAppearance = JSON.parse(settingsRec.getString("appearance"));
+    assert.equal(savedAppearance.folders.length, 1, "Deleted group folder must be removed");
+    assert.equal(savedAppearance.folders[0].id, folderDevId);
+    assert.deepEqual(
+      savedAppearance.folders[0].bookmarkIds,
+      [bmKeep.id],
+      "Deleted and cross-group moved Link IDs must be scrubbed from folder.bookmarkIds"
+    );
+
+    assert.deepEqual(
+      savedAppearance.gridPositions,
+      {
+        [`folder-item:${folderDevId}`]: { col: 0, row: 0 },
+        [bmDesktop.id]: { col: 5, row: 0 },
+      },
+      "Deleted folder-item, deleted Link, cross-group moved Link, and in-folder Link must be removed from gridPositions"
+    );
+
+    // Verify default search engines initialized on user_settings use aligned "所有 Link" terminology
+    const savedEngines = JSON.parse(settingsRec.getString("engines"));
+    const baiduEngine = savedEngines.find((eng) => eng.id === "baidu");
+    assert.ok(baiduEngine.placeholder.includes("所有 Link"));
+    assert.equal(baiduEngine.placeholder.includes("所有快捷方式"), false);
+
+    // 5. Re-running move of bmMove is strictly idempotent (changed: false)
+    const rerun = env.makeEvent({
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        bookmarks: [{ id: bmMove.id, groupId: grpTarget.id }],
+      },
+    });
+    agentHooks.handleAgentApply(rerun.e, {
+      app: env.app,
+      security: env.security,
+      RecordCtor: env.RecordCtor,
+      lib,
+      catalog,
+    });
+    assert.equal(rerun.res.status, 200);
+    assert.equal(rerun.res.body.changed, false);
+    assert.equal(rerun.res.body.stats.foldersChanged, false);
+    assert.equal(rerun.res.body.stats.gridPositionsChanged, false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Dock pin limit & Lucky loopback rate-limit bucket isolation: enforces <= 16 Dock items and prevents 127.0.0.1 collateral lockout", () => {
+  const env = createMockPbEnv();
+  try {
+    const { alice } = bootstrapTwoUsers(env);
+    const { token } = issueTokenForUser(env, alice, "Dock & RL Agent");
+
+    // 1. Attempt to create and pin 17 Links to Dock -> rejected with HTTP 400 (0 writes)!
+    const seventeenBms = Array.from({ length: 17 }, (_, idx) => ({
+      title: `Service ${idx + 1}`,
+      url: `https://svc-${idx + 1}.example.com`,
+      dockPinned: true,
+    }));
+    const overLimit = env.makeEvent({
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        groups: [{ name: "Dock 测试组", bookmarks: seventeenBms }],
+      },
+    });
+    agentHooks.handleAgentApply(overLimit.e, {
+      app: env.app,
+      security: env.security,
+      RecordCtor: env.RecordCtor,
+      lib,
+      catalog,
+    });
+    assert.equal(overLimit.res.status, 400);
+    assert.match(overLimit.res.body.message, /16/);
+    assert.equal(env.tables.get("bookmarks").length, 0);
+
+    // Pinning exactly 16 Links succeeds (200 OK)
+    const sixteenOk = env.makeEvent({
+      headers: { Authorization: `Bearer ${token}` },
+      body: {
+        groups: [{ name: "Dock 测试组", bookmarks: seventeenBms.slice(0, 16) }],
+      },
+    });
+    agentHooks.handleAgentApply(sixteenOk.e, {
+      app: env.app,
+      security: env.security,
+      RecordCtor: env.RecordCtor,
+      lib,
+      catalog,
+    });
+    assert.equal(sixteenOk.res.status, 200);
+    assert.equal(sixteenOk.res.body.workspace.summary.dockCount, 16);
+
+    // 2. Lucky reverse proxy loopback (realIP = "127.0.0.1") rate-limit bucket isolation:
+    // Case A: Without forwarded headers, 20 bad token attempts from 127.0.0.1 lock ONLY that bad token bucket, NOT valid tokens!
+    const badLoopbackToken = "ktab_pat_" + "x".repeat(40);
+    for (let i = 0; i < 20; i++) {
+      const badEvt = env.makeEvent({
+        realIP: "127.0.0.1",
+        headers: { Authorization: `Bearer ${badLoopbackToken}` },
+      });
+      agentHooks.handleAgentGetWorkspace(badEvt.e, { app: env.app, lib, catalog });
+      assert.equal(badEvt.res.status, 401);
+    }
+    const lockedBadEvt = env.makeEvent({
+      realIP: "127.0.0.1",
+      headers: { Authorization: `Bearer ${badLoopbackToken}` },
+    });
+    agentHooks.handleAgentGetWorkspace(lockedBadEvt.e, { app: env.app, lib, catalog });
+    assert.equal(lockedBadEvt.res.status, 429);
+
+    // Valid token from 127.0.0.1 MUST still succeed without collateral lockout!
+    const goodLoopbackEvt = env.makeEvent({
+      realIP: "127.0.0.1",
+      headers: { Authorization: `Bearer ${token}` },
+      query: { icons: "none" },
+    });
+    agentHooks.handleAgentGetWorkspace(goodLoopbackEvt.e, { app: env.app, lib, catalog });
+    assert.equal(goodLoopbackEvt.res.status, 200);
+
+    // Case B: With X-Forwarded-For via 127.0.0.1 Lucky proxy, 20 random bad tokens from attacker IP lock attacker IP only!
+    for (let i = 0; i < 20; i++) {
+      const randBad = "ktab_pat_" + String(i).padStart(40, "a");
+      const atk = env.makeEvent({
+        realIP: "127.0.0.1",
+        headers: {
+          "X-Forwarded-For": "198.51.100.77, 127.0.0.1",
+          Authorization: `Bearer ${randBad}`,
+        },
+      });
+      agentHooks.handleAgentGetWorkspace(atk.e, { app: env.app, lib, catalog });
+      assert.equal(atk.res.status, 401);
+    }
+    const atkBlocked = env.makeEvent({
+      realIP: "127.0.0.1",
+      headers: {
+        "X-Forwarded-For": "198.51.100.77, 127.0.0.1",
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    agentHooks.handleAgentGetWorkspace(atkBlocked.e, { app: env.app, lib, catalog });
+    assert.equal(atkBlocked.res.status, 429);
+
+    // Another client IP behind the same 127.0.0.1 Lucky proxy works normally!
+    const cleanClient = env.makeEvent({
+      realIP: "127.0.0.1",
+      headers: {
+        "X-Forwarded-For": "203.0.113.88",
+        Authorization: `Bearer ${token}`,
+      },
+      query: { icons: "none" },
+    });
+    agentHooks.handleAgentGetWorkspace(cleanClient.e, { app: env.app, lib, catalog });
+    assert.equal(cleanClient.res.status, 200);
+  } finally {
+    env.cleanup();
+  }
+});

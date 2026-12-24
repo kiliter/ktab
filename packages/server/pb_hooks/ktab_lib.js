@@ -1267,13 +1267,29 @@ function parseAuthenticatorData(authDataBytes) {
 
   if (hasAttestedCred && authDataBytes.length >= 55) {
     aaguid = formatUuidFromBytes(authDataBytes, 37);
-    const credIdLen = (authDataBytes[53] << 8) | authDataBytes[54];
+    const credIdLen = ((authDataBytes[53] & 0xff) << 8) | (authDataBytes[54] & 0xff);
     const credStart = 55;
     const credEnd = credStart + credIdLen;
     if (credEnd <= authDataBytes.length) {
       credentialId = base64UrlEncodeBytes(authDataBytes.slice(credStart, credEnd));
       if (credEnd < authDataBytes.length) {
-        cosePublicKeyB64Url = base64UrlEncodeBytes(authDataBytes.slice(credEnd));
+        // 精确按首个 CBOR 值边界切取 COSE_Key，剥离可能紧跟其后的 ED (0x80) WebAuthn extensions 数据
+        try {
+          const coseDecoded = decodeCborValue(authDataBytes, credEnd, 0);
+          if (
+            coseDecoded &&
+            coseDecoded.next > credEnd &&
+            coseDecoded.next <= authDataBytes.length
+          ) {
+            cosePublicKeyB64Url = base64UrlEncodeBytes(
+              authDataBytes.slice(credEnd, coseDecoded.next)
+            );
+          } else {
+            cosePublicKeyB64Url = base64UrlEncodeBytes(authDataBytes.slice(credEnd));
+          }
+        } catch (_) {
+          cosePublicKeyB64Url = base64UrlEncodeBytes(authDataBytes.slice(credEnd));
+        }
       }
     }
   }
@@ -1320,6 +1336,511 @@ function resolveProviderName(aaguid, userAgent) {
   return AAGUID_PROVIDERS["00000000-0000-0000-0000-000000000000"];
 }
 
+// ============================================================================
+// WebAuthn COSE / SPKI 公钥解析与纯 JS BigInt 密码学验签（ES256 P-256 & RS256）
+// Goja 原生支持 ES2020 BigInt，零外部子进程开销，100% 兼容 Alpine 容器与 Node VM
+// ============================================================================
+
+const P256_P = BigInt(
+  "0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+);
+const P256_A = BigInt(
+  "0xffffffff00000001000000000000000000000000fffffffffffffffffffffffc"
+);
+const P256_B = BigInt(
+  "0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b"
+);
+const P256_N = BigInt(
+  "0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+);
+const P256_G = {
+  x: BigInt(
+    "0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+  ),
+  y: BigInt(
+    "0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+  ),
+};
+
+// RFC 8017 §9.2 Notes 1: DER DigestInfo prefix for SHA-256 (19 bytes)
+const RSA_SHA256_DIGEST_INFO_PREFIX = [
+  0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04,
+  0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+];
+
+// OID 1.2.840.10045.2.1 (id-ecPublicKey) & 1.2.840.10045.3.1.7 (prime256v1 / P-256)
+const OID_EC_PUBLIC_KEY = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+const OID_PRIME256V1 = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+// OID 1.2.840.113549.1.1.1 (rsaEncryption)
+const OID_RSA_ENCRYPTION = [
+  0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+];
+
+const BI_ZERO = BigInt(0);
+const BI_ONE = BigInt(1);
+const BI_TWO = BigInt(2);
+const BI_THREE = BigInt(3);
+const BI_EIGHT = BigInt(8);
+const BI_BYTE_MASK = BigInt(0xff);
+
+function bytesToBigInt(bytes) {
+  let acc = BI_ZERO;
+  for (let i = 0; i < bytes.length; i++) {
+    acc = (acc << BI_EIGHT) | BigInt(bytes[i] & 0xff);
+  }
+  return acc;
+}
+
+function bigIntToFixedBytes(val, byteLen) {
+  const out = new Array(byteLen);
+  let cur = val;
+  for (let i = byteLen - 1; i >= 0; i--) {
+    out[i] = Number(cur & BI_BYTE_MASK);
+    cur >>= BI_EIGHT;
+  }
+  return out;
+}
+
+function stripLeadingZeroBytes(bytes) {
+  if (!Array.isArray(bytes) || bytes.length === 0) return [];
+  let start = 0;
+  while (start < bytes.length - 1 && (bytes[start] & 0xff) === 0) {
+    start++;
+  }
+  return bytes.slice(start);
+}
+
+function modPos(a, m) {
+  const r = a % m;
+  return r >= BI_ZERO ? r : r + m;
+}
+
+function modInverse(a, m) {
+  let t = BI_ZERO;
+  let newT = BI_ONE;
+  let r = m;
+  let newR = modPos(a, m);
+  if (newR === BI_ZERO) return BI_ZERO;
+  while (newR !== BI_ZERO) {
+    const q = r / newR;
+    const tmpT = t - q * newT;
+    t = newT;
+    newT = tmpT;
+    const tmpR = r - q * newR;
+    r = newR;
+    newR = tmpR;
+  }
+  if (r !== BI_ONE) return BI_ZERO;
+  return t < BI_ZERO ? t + m : t;
+}
+
+function modPow(base, exp, mod) {
+  if (mod <= BI_ONE) return BI_ZERO;
+  let result = BI_ONE;
+  let b = modPos(base, mod);
+  let e = exp;
+  while (e > BI_ZERO) {
+    if ((e & BI_ONE) === BI_ONE) {
+      result = (result * b) % mod;
+    }
+    e >>= BI_ONE;
+    if (e > BI_ZERO) {
+      b = (b * b) % mod;
+    }
+  }
+  return result;
+}
+
+function isPointOnP256(x, y) {
+  if (x <= BI_ZERO || x >= P256_P || y <= BI_ZERO || y >= P256_P) {
+    return false;
+  }
+  const lhs = (y * y) % P256_P;
+  const x2 = (x * x) % P256_P;
+  const x3 = (x2 * x) % P256_P;
+  const rhs = modPos(x3 + P256_A * x + P256_B, P256_P);
+  return lhs === rhs;
+}
+
+function p256PointAdd(P, Q) {
+  if (!P) return Q;
+  if (!Q) return P;
+
+  let lambda;
+  if (P.x === Q.x) {
+    if ((P.y + Q.y) % P256_P === BI_ZERO) {
+      return null;
+    }
+    const num = modPos(BI_THREE * ((P.x * P.x) % P256_P) + P256_A, P256_P);
+    const denInv = modInverse((BI_TWO * P.y) % P256_P, P256_P);
+    if (denInv === BI_ZERO) return null;
+    lambda = (num * denInv) % P256_P;
+  } else {
+    const num = modPos(Q.y - P.y, P256_P);
+    const denInv = modInverse(modPos(Q.x - P.x, P256_P), P256_P);
+    if (denInv === BI_ZERO) return null;
+    lambda = (num * denInv) % P256_P;
+  }
+
+  const x3 = modPos(lambda * lambda - P.x - Q.x, P256_P);
+  const y3 = modPos(lambda * (P.x - x3) - P.y, P256_P);
+  return { x: x3, y: y3 };
+}
+
+/**
+ * Shamir's Trick 双标量乘计算 R = u1 * G + u2 * Q
+ */
+function p256ShamirLinearComb(u1, u2, Q) {
+  const GplusQ = p256PointAdd(P256_G, Q);
+  let R = null;
+  for (let i = 255; i >= 0; i--) {
+    if (R) {
+      R = p256PointAdd(R, R);
+    }
+    const shift = BigInt(i);
+    const b1 = ((u1 >> shift) & BI_ONE) === BI_ONE;
+    const b2 = ((u2 >> shift) & BI_ONE) === BI_ONE;
+    if (b1 && b2) {
+      R = p256PointAdd(R, GplusQ);
+    } else if (b1) {
+      R = p256PointAdd(R, P256_G);
+    } else if (b2) {
+      R = p256PointAdd(R, Q);
+    }
+  }
+  return R;
+}
+
+function readDerElement(bytes, offset) {
+  if (!bytes || offset < 0 || offset + 2 > bytes.length) return null;
+  const tag = bytes[offset] & 0xff;
+  const firstLen = bytes[offset + 1] & 0xff;
+  let pos = offset + 2;
+  let len = 0;
+  if (firstLen < 0x80) {
+    len = firstLen;
+  } else if (firstLen === 0x81) {
+    if (pos + 1 > bytes.length) return null;
+    len = bytes[pos++] & 0xff;
+    if (len < 0x80) return null;
+  } else if (firstLen === 0x82) {
+    if (pos + 2 > bytes.length) return null;
+    len = ((bytes[pos] & 0xff) << 8) | (bytes[pos + 1] & 0xff);
+    pos += 2;
+    if (len < 0x100) return null;
+  } else {
+    return null;
+  }
+  if (pos + len > bytes.length) return null;
+  return { tag, start: pos, len, end: pos + len };
+}
+
+function readDerPositiveIntBytes(bytes, offset, maxByteLen) {
+  const el = readDerElement(bytes, offset);
+  if (!el || el.tag !== 0x02 || el.len < 1) return null;
+  if ((bytes[el.start] & 0x80) !== 0) return null;
+  if (
+    el.len > 1 &&
+    (bytes[el.start] & 0xff) === 0x00 &&
+    (bytes[el.start + 1] & 0x80) === 0
+  ) {
+    return null;
+  }
+  let rawStart = el.start;
+  while (rawStart < el.end - 1 && (bytes[rawStart] & 0xff) === 0x00) {
+    rawStart++;
+  }
+  const cleanBytes = bytes.slice(rawStart, el.end);
+  if (maxByteLen && cleanBytes.length > maxByteLen) return null;
+  return { bytes: cleanBytes, end: el.end };
+}
+
+function bytesSliceEquals(bytes, start, expected) {
+  if (!bytes || start + expected.length > bytes.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if ((bytes[start + i] & 0xff) !== (expected[i] & 0xff)) return false;
+  }
+  return true;
+}
+
+function buildValidatedP256Key(xBytes, yBytes) {
+  if (
+    !Array.isArray(xBytes) ||
+    xBytes.length !== 32 ||
+    !Array.isArray(yBytes) ||
+    yBytes.length !== 32
+  ) {
+    return null;
+  }
+  const x = bytesToBigInt(xBytes);
+  const y = bytesToBigInt(yBytes);
+  if (!isPointOnP256(x, y)) return null;
+  return {
+    kty: "EC2",
+    alg: -7,
+    crv: 1,
+    x,
+    y,
+  };
+}
+
+function buildValidatedRsaKey(nBytesRaw, eBytesRaw) {
+  const nBytes = stripLeadingZeroBytes(nBytesRaw);
+  const eBytes = stripLeadingZeroBytes(eBytesRaw);
+  if (
+    nBytes.length < 256 ||
+    nBytes.length > 512 ||
+    eBytes.length < 1 ||
+    eBytes.length > 32
+  ) {
+    return null;
+  }
+  const n = bytesToBigInt(nBytes);
+  const e = bytesToBigInt(eBytes);
+  if ((n & BI_ONE) !== BI_ONE || e < BI_THREE || (e & BI_ONE) !== BI_ONE || e >= n) {
+    return null;
+  }
+  return {
+    kty: "RSA",
+    alg: -257,
+    n,
+    e,
+    modBytesLen: nBytes.length,
+  };
+}
+
+/**
+ * 解析标准 COSE_Key CBOR Map（支持 ES256 / ECDSA P-256 alg:-7 与 RS256 / RSASSA-PKCS1-v1_5 alg:-257）
+ */
+function parseCosePublicKeyMap(coseMap) {
+  if (!coseMap || typeof coseMap !== "object" || Array.isArray(coseMap)) {
+    return null;
+  }
+  const kty = coseMap["1"];
+  const alg = coseMap["3"];
+
+  if (kty === 2) {
+    if (alg !== undefined && alg !== -7) return null;
+    if (coseMap["-1"] !== 1) return null;
+    return buildValidatedP256Key(coseMap["-2"], coseMap["-3"]);
+  }
+
+  if (kty === 3) {
+    if (alg !== undefined && alg !== -257) return null;
+    if (!Array.isArray(coseMap["-1"]) || !Array.isArray(coseMap["-2"])) {
+      return null;
+    }
+    return buildValidatedRsaKey(coseMap["-1"], coseMap["-2"]);
+  }
+
+  return null;
+}
+
+function parseCosePublicKey(coseBytes) {
+  if (!Array.isArray(coseBytes) || coseBytes.length < 16 || coseBytes.length > MAX_CBOR_INPUT_BYTES) {
+    return null;
+  }
+  if ((coseBytes[0] >> 5) !== 5) return null;
+  try {
+    const decoded = decodeCborValue(coseBytes, 0, 0);
+    if (!decoded || !decoded.value) return null;
+    return parseCosePublicKeyMap(decoded.value);
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * 兼容解析 ASN.1 DER SubjectPublicKeyInfo (SPKI) 公钥（无缝兼容历史存量浏览器 getPublicKey() 记录）
+ */
+function parseSpkiPublicKey(spkiBytes) {
+  if (!Array.isArray(spkiBytes) || spkiBytes.length < 64 || spkiBytes.length > 4096) {
+    return null;
+  }
+  const outer = readDerElement(spkiBytes, 0);
+  if (!outer || outer.tag !== 0x30 || outer.end !== spkiBytes.length) return null;
+
+  const algSeq = readDerElement(spkiBytes, outer.start);
+  if (!algSeq || algSeq.tag !== 0x30) return null;
+
+  const bitStr = readDerElement(spkiBytes, algSeq.end);
+  if (
+    !bitStr ||
+    bitStr.tag !== 0x03 ||
+    bitStr.end !== outer.end ||
+    bitStr.len < 2 ||
+    (spkiBytes[bitStr.start] & 0xff) !== 0x00
+  ) {
+    return null;
+  }
+
+  const algOid = readDerElement(spkiBytes, algSeq.start);
+  if (!algOid || algOid.tag !== 0x06) return null;
+
+  const keyPayload = spkiBytes.slice(bitStr.start + 1, bitStr.end);
+
+  // EC P-256 SPKI
+  if (
+    algOid.len === OID_EC_PUBLIC_KEY.length &&
+    bytesSliceEquals(spkiBytes, algOid.start, OID_EC_PUBLIC_KEY)
+  ) {
+    const curveOid = readDerElement(spkiBytes, algOid.end);
+    if (
+      !curveOid ||
+      curveOid.tag !== 0x06 ||
+      curveOid.end !== algSeq.end ||
+      curveOid.len !== OID_PRIME256V1.length ||
+      !bytesSliceEquals(spkiBytes, curveOid.start, OID_PRIME256V1)
+    ) {
+      return null;
+    }
+    if (keyPayload.length !== 65 || (keyPayload[0] & 0xff) !== 0x04) return null;
+    return buildValidatedP256Key(keyPayload.slice(1, 33), keyPayload.slice(33, 65));
+  }
+
+  // RSA SPKI
+  if (
+    algOid.len === OID_RSA_ENCRYPTION.length &&
+    bytesSliceEquals(spkiBytes, algOid.start, OID_RSA_ENCRYPTION)
+  ) {
+    const rsaSeq = readDerElement(keyPayload, 0);
+    if (!rsaSeq || rsaSeq.tag !== 0x30 || rsaSeq.end !== keyPayload.length) {
+      return null;
+    }
+    const modInt = readDerPositiveIntBytes(keyPayload, rsaSeq.start, 512);
+    if (!modInt) return null;
+    const expInt = readDerPositiveIntBytes(keyPayload, modInt.end, 32);
+    if (!expInt || expInt.end !== rsaSeq.end) return null;
+    return buildValidatedRsaKey(modInt.bytes, expInt.bytes);
+  }
+
+  return null;
+}
+
+function parseWebAuthnPublicKey(publicKeyB64Url) {
+  const bytes = base64UrlDecodeToBytes(String(publicKeyB64Url || "").trim());
+  if (!bytes.length) return null;
+  const firstMajor = (bytes[0] & 0xff) >> 5;
+  if (firstMajor === 5) {
+    return parseCosePublicKey(bytes);
+  }
+  if ((bytes[0] & 0xff) === 0x30) {
+    return parseSpkiPublicKey(bytes);
+  }
+  return null;
+}
+
+function parseDerEcdsaSignature(sigBytes) {
+  if (!Array.isArray(sigBytes) || sigBytes.length < 8 || sigBytes.length > 74) {
+    return null;
+  }
+  const seq = readDerElement(sigBytes, 0);
+  if (!seq || seq.tag !== 0x30 || seq.end !== sigBytes.length) return null;
+
+  const rPart = readDerPositiveIntBytes(sigBytes, seq.start, 32);
+  if (!rPart) return null;
+  const sPart = readDerPositiveIntBytes(sigBytes, rPart.end, 32);
+  if (!sPart || sPart.end !== seq.end) return null;
+
+  const r = bytesToBigInt(rPart.bytes);
+  const s = bytesToBigInt(sPart.bytes);
+  if (r <= BI_ZERO || r >= P256_N || s <= BI_ZERO || s >= P256_N) {
+    return null;
+  }
+  return { r, s };
+}
+
+function verifyEcdsaP256Sha256(pubKey, msgHashBytes, sigBytes) {
+  if (!pubKey || pubKey.kty !== "EC2" || !msgHashBytes || msgHashBytes.length !== 32) {
+    return false;
+  }
+  const parsedSig = parseDerEcdsaSignature(sigBytes);
+  if (!parsedSig) return false;
+
+  const e = bytesToBigInt(msgHashBytes);
+  const w = modInverse(parsedSig.s, P256_N);
+  if (w === BI_ZERO) return false;
+
+  const u1 = (e * w) % P256_N;
+  const u2 = (parsedSig.r * w) % P256_N;
+  const R = p256ShamirLinearComb(u1, u2, { x: pubKey.x, y: pubKey.y });
+  if (!R) return false;
+
+  return (R.x % P256_N) === parsedSig.r;
+}
+
+function verifyRsaPkcs1Sha256(pubKey, msgHashBytes, sigBytes) {
+  if (!pubKey || pubKey.kty !== "RSA" || !msgHashBytes || msgHashBytes.length !== 32) {
+    return false;
+  }
+  const k = pubKey.modBytesLen;
+  if (!Array.isArray(sigBytes) || sigBytes.length !== k) return false;
+
+  const s = bytesToBigInt(sigBytes);
+  if (s < BI_ZERO || s >= pubKey.n) return false;
+
+  const m = modPow(s, pubKey.e, pubKey.n);
+  const em = bigIntToFixedBytes(m, k);
+
+  const tLen = RSA_SHA256_DIGEST_INFO_PREFIX.length + 32; // 51
+  const psLen = k - 3 - tLen;
+  if (psLen < 8) return false;
+
+  const expectedEm = new Array(k);
+  let pos = 0;
+  expectedEm[pos++] = 0x00;
+  expectedEm[pos++] = 0x01;
+  for (let i = 0; i < psLen; i++) expectedEm[pos++] = 0xff;
+  expectedEm[pos++] = 0x00;
+  for (let i = 0; i < RSA_SHA256_DIGEST_INFO_PREFIX.length; i++) {
+    expectedEm[pos++] = RSA_SHA256_DIGEST_INFO_PREFIX[i];
+  }
+  for (let i = 0; i < 32; i++) {
+    expectedEm[pos++] = msgHashBytes[i] & 0xff;
+  }
+
+  return constantTimeEqualBytes(em, expectedEm);
+}
+
+/**
+ * 验证 WebAuthn Assertion 真实公钥密码学签名：
+ * SignedData = authenticatorData || SHA256(clientDataJSON)
+ */
+function verifyWebAuthnSignature(params) {
+  if (!params) return false;
+  const {
+    publicKeyB64Url,
+    authenticatorDataBytes,
+    clientDataBytes,
+    signatureBytes,
+  } = params;
+  if (
+    !Array.isArray(authenticatorDataBytes) ||
+    authenticatorDataBytes.length < 37 ||
+    !Array.isArray(clientDataBytes) ||
+    clientDataBytes.length === 0 ||
+    !Array.isArray(signatureBytes) ||
+    signatureBytes.length === 0
+  ) {
+    return false;
+  }
+
+  const parsedKey = parseWebAuthnPublicKey(publicKeyB64Url);
+  if (!parsedKey) return false;
+
+  const clientDataHash = sha256Bytes(clientDataBytes);
+  const signedData = authenticatorDataBytes.concat(clientDataHash);
+  const msgHashBytes = sha256Bytes(signedData);
+
+  if (parsedKey.kty === "EC2") {
+    return verifyEcdsaP256Sha256(parsedKey, msgHashBytes, signatureBytes);
+  }
+  if (parsedKey.kty === "RSA") {
+    return verifyRsaPkcs1Sha256(parsedKey, msgHashBytes, signatureBytes);
+  }
+  return false;
+}
+
 module.exports = {
   AAGUID_PROVIDERS,
   jsonError,
@@ -1359,4 +1880,8 @@ module.exports = {
   parseAuthenticatorData,
   parseAttestationObject,
   resolveProviderName,
+  parseCosePublicKey,
+  parseWebAuthnPublicKey,
+  parseDerEcdsaSignature,
+  verifyWebAuthnSignature,
 };

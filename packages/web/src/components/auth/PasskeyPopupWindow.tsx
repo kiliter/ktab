@@ -34,6 +34,8 @@ export const PasskeyPopupWindow: React.FC<Props> = ({ query }) => {
   const invokingRef = useRef(false);
   const autoStartTimer = useTimeoutRef();
   const autoCloseTimer = useTimeoutRef();
+  const readyRetryTimer = useTimeoutRef();
+  const handshakeTimeoutTimer = useTimeoutRef();
 
   const postToOpener = useCallback((msg: PasskeyPopupMessage) => {
     if (typeof window === 'undefined' || !window.opener) return;
@@ -123,6 +125,14 @@ export const PasskeyPopupWindow: React.FC<Props> = ({ query }) => {
     }
 
     const targetOrigin = window.location.origin;
+    const sendReady = () => {
+      postToOpener({
+        channel: PASSKEY_POPUP_CHANNEL,
+        nonce: query.nonce,
+        type: 'POPUP_READY',
+      });
+    };
+
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== targetOrigin) return;
       if (event.source !== window.opener) return;
@@ -130,6 +140,8 @@ export const PasskeyPopupWindow: React.FC<Props> = ({ query }) => {
       if (event.data.type !== 'POPUP_INIT') return;
       if (initializedRef.current) return;
       initializedRef.current = true;
+      readyRetryTimer.clear();
+      handshakeTimeoutTimer.clear();
 
       const initPayload = event.data.payload;
       setPayload(initPayload);
@@ -142,18 +154,40 @@ export const PasskeyPopupWindow: React.FC<Props> = ({ query }) => {
     };
 
     window.addEventListener('message', onMessage);
-    postToOpener({
-      channel: PASSKEY_POPUP_CHANNEL,
-      nonce: query.nonce,
-      type: 'POPUP_READY',
-    });
+    sendReady();
+
+    // 1.5s 未收到 POPUP_INIT 时自动补发一次 POPUP_READY，防止父页面监听器延迟就绪丢失首次握手
+    readyRetryTimer.schedule(() => {
+      if (!initializedRef.current) {
+        sendReady();
+      }
+    }, 1500);
+
+    // 6s 仍未收到初始化参数（如发起页已刷新或关闭）时转入明确中文错误态，避免永久卡在 connecting 禁用态
+    handshakeTimeoutTimer.schedule(() => {
+      if (!initializedRef.current) {
+        setPhase('error');
+        setHintText('未能连接到发起验证的新标签页');
+        setErrorText('与原标签页握手超时（原页面可能已刷新或关闭），请关闭此窗口后重试');
+      }
+    }, 6000);
 
     return () => {
       window.removeEventListener('message', onMessage);
+      readyRetryTimer.clear();
+      handshakeTimeoutTimer.clear();
       autoStartTimer.clear();
       autoCloseTimer.clear();
     };
-  }, [query.nonce, postToOpener, executeWebAuthn, autoStartTimer, autoCloseTimer]);
+  }, [
+    query.nonce,
+    postToOpener,
+    executeWebAuthn,
+    autoStartTimer,
+    autoCloseTimer,
+    readyRetryTimer,
+    handshakeTimeoutTimer,
+  ]);
 
   const handleCancelClose = () => {
     postToOpener({

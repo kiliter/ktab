@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { generatePbId, midpointOrder } from '@ktab/shared';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
 import type { LocalWorkspaceSnapshot } from '../../db/localDb';
@@ -14,6 +14,12 @@ import type {
   SyncLogEntry,
   WorkspaceFolder,
 } from '../../types';
+import {
+  computeFreeGridDropUpdate,
+  resolveFreeGridLayout,
+  toFolderSortableId,
+  type FreeGridItemSpec,
+} from '../../utils/freeGrid';
 
 export const MIN_FOLDER_COLS = 1;
 export const MAX_FOLDER_COLS = 6;
@@ -69,6 +75,11 @@ export function useFolderActions({
       const ts = Date.now();
       setAppearance(nextAppearance);
       setSettingsUpdatedAtMs(ts);
+      latestSnapshotRef.current = {
+        ...latestSnapshotRef.current,
+        appearance: nextAppearance,
+        settingsUpdatedAtMs: ts,
+      };
       enqueueMutation(
         'user_settings',
         'singleton',
@@ -174,28 +185,115 @@ export function useFolderActions({
   );
 
   const handleResizeFolder = useCallback(
-    (folderId: string, cols: number, rows: number) => {
+    (folderId: string, cols: number, rows: number, maxColsOverride?: number) => {
       const safeCols = clampFolderCols(cols);
       const safeRows = clampFolderRows(rows);
-      const existing = latestSnapshotRef.current.appearance.folders ?? [];
+      const { appearance, bookmarks } = latestSnapshotRef.current;
+      const existing = appearance.folders ?? [];
+      const targetFolder = existing.find((f) => f.id === folderId);
+      if (!targetFolder) return;
+      if (targetFolder.cols === safeCols && targetFolder.rows === safeRows) return;
+
       const now = Date.now();
-      let changed = false;
-      let targetTitle = '';
-      const next = existing.map((f) => {
-        if (f.id !== folderId) return f;
-        if (f.cols === safeCols && f.rows === safeRows) return f;
-        changed = true;
-        targetTitle = f.title;
-        return { ...f, cols: safeCols, rows: safeRows, updatedAtMs: now };
+      const targetTitle = targetFolder.title;
+      const nextFolders = existing.map((f) =>
+        f.id === folderId
+          ? { ...f, cols: safeCols, rows: safeRows, updatedAtMs: now }
+          : f
+      );
+
+      // 以正在缩放的文件夹自身为优先锚点锁定在夹紧后的 (anchorCol, anchorRow)，将新尺寸覆盖到的冲突邻居就近顺延并持久化进 gridPositions
+      const effectiveMaxCols = Math.max(
+        1,
+        maxColsOverride ?? (appearance.gridColumns || 14)
+      );
+      const groupId = targetFolder.groupId;
+      const groupFolders = existing
+        .filter((f) => f.groupId === groupId)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const groupBookmarks = bookmarks.filter((b) => b.groupId === groupId);
+      const visibleBookmarkIds = new Set(groupBookmarks.map((b) => b.id));
+      const assignedIds = new Set<string>();
+      for (const gf of groupFolders) {
+        for (const bmId of gf.bookmarkIds) {
+          if (visibleBookmarkIds.has(bmId)) assignedIds.add(bmId);
+        }
+      }
+
+      const rawDesktopEntries: Array<{
+        id: string;
+        sortOrder: number;
+        w: number;
+        h: number;
+      }> = [];
+      let freeIdx = 0;
+      for (const bm of groupBookmarks) {
+        if (assignedIds.has(bm.id)) continue;
+        freeIdx++;
+        rawDesktopEntries.push({
+          id: bm.id,
+          sortOrder: bm.sortOrder ?? freeIdx * 1000,
+          w: 1,
+          h: 1,
+        });
+      }
+      for (const gf of groupFolders) {
+        rawDesktopEntries.push({
+          id: toFolderSortableId(gf.id),
+          sortOrder: gf.sortOrder,
+          w: Math.max(1, Math.min(clampFolderCols(gf.cols), effectiveMaxCols)),
+          h: clampFolderRows(gf.rows),
+        });
+      }
+      rawDesktopEntries.sort((a, b) => a.sortOrder - b.sortOrder);
+
+      const oldSpecs: FreeGridItemSpec[] = rawDesktopEntries.map(({ id, w, h }) => ({
+        id,
+        w,
+        h,
+      }));
+      const folderSortableId = toFolderSortableId(folderId);
+      const oldLayout = resolveFreeGridLayout(
+        oldSpecs,
+        appearance.gridPositions,
+        effectiveMaxCols,
+        folderSortableId
+      );
+      const prevPlaced = oldLayout.placements.get(folderSortableId);
+      const effectiveW = Math.max(1, Math.min(safeCols, effectiveMaxCols));
+      const anchorCol = Math.max(
+        0,
+        Math.min(prevPlaced?.col ?? 0, effectiveMaxCols - effectiveW)
+      );
+      const anchorRow = Math.max(0, prevPlaced?.row ?? 0);
+
+      const dropUpdates = computeFreeGridDropUpdate({
+        placements: oldLayout.placements,
+        movingId: folderSortableId,
+        movingW: effectiveW,
+        movingH: safeRows,
+        targetCol: anchorCol,
+        targetRow: anchorRow,
+        maxCols: effectiveMaxCols,
       });
-      if (!changed) return;
-      commitFolders(
-        next,
+
+      const nextGridPositions: Record<string, GridPosition> = {
+        ...(appearance.gridPositions ?? {}),
+        ...(dropUpdates ?? {
+          [folderSortableId]: { col: anchorCol, row: anchorRow },
+        }),
+      };
+
+      commitAppearancePatch(
+        {
+          folders: nextFolders,
+          gridPositions: nextGridPositions,
+        },
         `调整文件夹「${targetTitle}」尺寸为 ${safeRows}×${safeCols}`,
         `「${targetTitle}」已调整为 ${safeRows}×${safeCols}`
       );
     },
-    [latestSnapshotRef, commitFolders]
+    [latestSnapshotRef, commitAppearancePatch]
   );
 
   const handleToggleFolderAccent = useCallback(
@@ -386,41 +484,81 @@ export function useFolderActions({
 
   const requestDeleteFolder = useCallback(
     (folderId: string) => {
-      const existing = latestSnapshotRef.current.appearance.folders ?? [];
+      const { appearance, bookmarks } = latestSnapshotRef.current;
+      const existing = appearance.folders ?? [];
       const target = existing.find((f) => f.id === folderId);
       if (!target) return;
+      const liveGroupBookmarkIds = new Set(
+        bookmarks.filter((b) => b.groupId === target.groupId).map((b) => b.id)
+      );
+      const liveCount = target.bookmarkIds.filter((id) =>
+        liveGroupBookmarkIds.has(id)
+      ).length;
+
       setConfirmDialog({
         title: `解散文件夹「${target.title}」？`,
         description:
-          target.bookmarkIds.length > 0
-            ? `解散后，文件夹内的 ${target.bookmarkIds.length} 个 Link 将完整保留并回到桌面平铺区，不会丢失。`
+          liveCount > 0
+            ? `解散后，文件夹内的 ${liveCount} 个 Link 将完整保留并回到桌面平铺区，不会丢失。`
             : '确认删除该空白文件夹？',
         confirmText: '确认解散',
         tone: 'warning',
         onConfirm: () => {
-          const latest = latestSnapshotRef.current.appearance.folders ?? [];
-          commitFolders(
-            latest.filter((f) => f.id !== folderId),
+          const currAppearance = latestSnapshotRef.current.appearance;
+          const latestFolders = (currAppearance.folders ?? []).filter(
+            (f) => f.id !== folderId
+          );
+          const folderKey = toFolderSortableId(folderId);
+          let nextGridPositions = currAppearance.gridPositions;
+          if (nextGridPositions && folderKey in nextGridPositions) {
+            const cloned = { ...nextGridPositions };
+            delete cloned[folderKey];
+            nextGridPositions = cloned;
+          }
+          commitAppearancePatch(
+            {
+              folders: latestFolders,
+              ...(nextGridPositions !== currAppearance.gridPositions
+                ? { gridPositions: nextGridPositions }
+                : {}),
+            },
             `已解散文件夹「${target.title}」`,
-            `已解散「${target.title}」，内部 Link 已回归桌面`
+            liveCount > 0
+              ? `已解散「${target.title}」，内部 Link 已回归桌面`
+              : `已删除空白文件夹「${target.title}」`
           );
         },
       });
     },
-    [latestSnapshotRef, setConfirmDialog, commitFolders]
+    [latestSnapshotRef, setConfirmDialog, commitAppearancePatch]
   );
 
-  return {
-    handleCreateFolder,
-    handleSetFolderSortOrder,
-    handleRenameFolder,
-    handleResizeFolder,
-    handleToggleFolderAccent,
-    handleMoveBookmarkToFolder,
-    handleRemoveBookmarkFromFolder,
-    handleCommitGridPositions,
-    handleExtractBookmarkToGridPos,
-    handleAutoTidyGroupGrid,
-    requestDeleteFolder,
-  };
+  return useMemo(
+    () => ({
+      handleCreateFolder,
+      handleSetFolderSortOrder,
+      handleRenameFolder,
+      handleResizeFolder,
+      handleToggleFolderAccent,
+      handleMoveBookmarkToFolder,
+      handleRemoveBookmarkFromFolder,
+      handleCommitGridPositions,
+      handleExtractBookmarkToGridPos,
+      handleAutoTidyGroupGrid,
+      requestDeleteFolder,
+    }),
+    [
+      handleCreateFolder,
+      handleSetFolderSortOrder,
+      handleRenameFolder,
+      handleResizeFolder,
+      handleToggleFolderAccent,
+      handleMoveBookmarkToFolder,
+      handleRemoveBookmarkFromFolder,
+      handleCommitGridPositions,
+      handleExtractBookmarkToGridPos,
+      handleAutoTidyGroupGrid,
+      requestDeleteFolder,
+    ]
+  );
 }

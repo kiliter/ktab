@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { GROUP_ACCENT_PALETTE, generatePbId, isValidPbId } from '@ktab/shared';
 import { DEFAULT_APPEARANCE } from '../../data/seedData';
 import type { LocalWorkspaceSnapshot } from '../../db/localDb';
@@ -7,14 +7,20 @@ import type {
   AppearanceConfig,
   BookmarkItem,
   CustomSearchEngine,
+  GridPosition,
   GroupItem,
   OutboxCollection,
   OutboxOp,
   OutboxPayloadMap,
   SyncLogEntry,
+  WorkspaceFolder,
 } from '../../types';
 import { triggerBlobDownload } from '../../utils/browserIo';
+import { parseFolderSortableId, toFolderSortableId } from '../../utils/freeGrid';
 import { withInitialOrders } from '../useWorkspacePersistence';
+import { clampFolderCols, clampFolderRows } from './useFolderActions';
+
+const VALID_GRID_COLUMNS: ReadonlySet<number> = new Set([8, 10, 12, 14, 16]);
 
 interface BackupActionParams {
   latestSnapshotRef: React.MutableRefObject<LocalWorkspaceSnapshot>;
@@ -141,9 +147,11 @@ export function useBackupActions({
           }
 
           const fallbackGroupId = resolvedGroups[0]?.id || '';
+          const liveGroupIds = new Set(resolvedGroups.map((g) => g.id));
+          let resolvedBookmarks = latestSnapshotRef.current.bookmarks;
 
           if (Array.isArray(parsed.bookmarks)) {
-            const knownGroupIds = new Set(resolvedGroups.map((g) => g.id));
+            const seenBmIds = new Set<string>();
             const validBookmarks: BookmarkItem[] = parsed.bookmarks
               .filter(
                 (b): b is Record<string, unknown> =>
@@ -160,12 +168,14 @@ export function useBackupActions({
               )
               .map((b) => {
                 const rawId = String(b.id);
-                const safeId = isValidPbId(rawId) ? rawId : generatePbId();
+                const safeId =
+                  isValidPbId(rawId) && !seenBmIds.has(rawId) ? rawId : generatePbId();
+                seenBmIds.add(safeId);
                 bookmarkIdMap.set(rawId, safeId);
                 const rawGroupId = String(b.groupId);
                 const mappedGroupId =
                   groupIdMap.get(rawGroupId) ??
-                  (knownGroupIds.has(rawGroupId) ? rawGroupId : fallbackGroupId);
+                  (liveGroupIds.has(rawGroupId) ? rawGroupId : fallbackGroupId);
                 return {
                   id: safeId,
                   groupId: mappedGroupId,
@@ -195,12 +205,18 @@ export function useBackupActions({
               });
 
             const orderedBookmarks = withInitialOrders(validBookmarks);
+            resolvedBookmarks = orderedBookmarks;
             setBookmarks(orderedBookmarks);
             broadcastPatch.bookmarks = orderedBookmarks;
             for (const bm of orderedBookmarks) {
               enqueueMutation('bookmarks', bm.id, 'upsert', bm, now);
             }
             importedAny = true;
+          }
+
+          const liveBookmarksById = new Map<string, BookmarkItem>();
+          for (const bm of resolvedBookmarks) {
+            liveBookmarksById.set(bm.id, bm);
           }
 
           let nextEngines = latestSnapshotRef.current.engines;
@@ -236,22 +252,171 @@ export function useBackupActions({
             }
           }
 
-          if (parsed.appearance && typeof parsed.appearance === 'object') {
-            const rawAppearance = parsed.appearance as Partial<AppearanceConfig>;
-            const remappedDockIds = Array.isArray(rawAppearance.dockBookmarkIds)
-              ? rawAppearance.dockBookmarkIds
-                  .filter((id): id is string => typeof id === 'string' && Boolean(id))
-                  .map((id) => bookmarkIdMap.get(id) ?? id)
-              : undefined;
-            nextAppearance = {
-              ...DEFAULT_APPEARANCE,
+          // 归一化并清洗 appearance 中的 folders、gridPositions 与 dockBookmarkIds（15位ID重映射 + 1..6夹紧 + 存活过滤 + 跨夹去重）
+          const sanitizeAppearanceRelations = (
+            rawAppearance: Partial<AppearanceConfig>,
+            baseAppearance: AppearanceConfig
+          ): AppearanceConfig => {
+            const folderIdMap = new Map<string, string>();
+            const seenFolderIds = new Set<string>();
+            const assignedBookmarkIds = new Set<string>();
+
+            let cleanFolders: WorkspaceFolder[] | undefined;
+            if (Array.isArray(rawAppearance.folders)) {
+              const rawFolders: WorkspaceFolder[] = [];
+              rawAppearance.folders.forEach((entry, idx) => {
+                if (!entry || typeof entry !== 'object') return;
+                const rec = entry as unknown as Record<string, unknown>;
+                if (typeof rec.id !== 'string' || !rec.id.trim()) return;
+
+                const rawFolderId = rec.id.trim();
+                const safeFolderId =
+                  isValidPbId(rawFolderId) && !seenFolderIds.has(rawFolderId)
+                    ? rawFolderId
+                    : generatePbId();
+                seenFolderIds.add(safeFolderId);
+                folderIdMap.set(rawFolderId, safeFolderId);
+
+                const rawGroupId = typeof rec.groupId === 'string' ? rec.groupId : '';
+                const mappedGroupId =
+                  groupIdMap.get(rawGroupId) ??
+                  (liveGroupIds.has(rawGroupId) ? rawGroupId : fallbackGroupId);
+                if (!mappedGroupId) return;
+
+                const safeTitle =
+                  typeof rec.title === 'string' && rec.title.trim()
+                    ? rec.title.trim().slice(0, 32)
+                    : `文件夹 ${idx + 1}`;
+                const safeCols = clampFolderCols(
+                  typeof rec.cols === 'number' && Number.isFinite(rec.cols) ? rec.cols : 4
+                );
+                const safeRows = clampFolderRows(
+                  typeof rec.rows === 'number' && Number.isFinite(rec.rows) ? rec.rows : 4
+                );
+
+                const cleanBmIds: string[] = [];
+                if (Array.isArray(rec.bookmarkIds)) {
+                  for (const rawBm of rec.bookmarkIds) {
+                    if (typeof rawBm !== 'string' || !rawBm) continue;
+                    const mappedBmId = bookmarkIdMap.get(rawBm) ?? rawBm;
+                    if (assignedBookmarkIds.has(mappedBmId)) continue;
+                    const hitBm = liveBookmarksById.get(mappedBmId);
+                    if (hitBm && hitBm.groupId === mappedGroupId) {
+                      assignedBookmarkIds.add(mappedBmId);
+                      cleanBmIds.push(mappedBmId);
+                    }
+                  }
+                }
+
+                rawFolders.push({
+                  id: safeFolderId,
+                  groupId: mappedGroupId,
+                  title: safeTitle,
+                  cols: safeCols,
+                  rows: safeRows,
+                  bookmarkIds: cleanBmIds,
+                  accent: rec.accent === 'pure-gold' ? 'pure-gold' : 'crimson',
+                  sortOrder:
+                    typeof rec.sortOrder === 'number' && Number.isFinite(rec.sortOrder)
+                      ? rec.sortOrder
+                      : (idx + 1) * 1000,
+                  updatedAtMs: now,
+                });
+              });
+              cleanFolders = withInitialOrders(rawFolders);
+            }
+
+            const liveFolderIds = new Set((cleanFolders ?? []).map((f) => f.id));
+
+            let cleanDockIds: string[] | undefined;
+            if (Array.isArray(rawAppearance.dockBookmarkIds)) {
+              const seenDock = new Set<string>();
+              cleanDockIds = [];
+              for (const rawDockId of rawAppearance.dockBookmarkIds) {
+                if (typeof rawDockId !== 'string' || !rawDockId) continue;
+                const mappedId = bookmarkIdMap.get(rawDockId) ?? rawDockId;
+                if (!liveBookmarksById.has(mappedId) || seenDock.has(mappedId)) continue;
+                seenDock.add(mappedId);
+                cleanDockIds.push(mappedId);
+                if (cleanDockIds.length >= 16) break;
+              }
+            }
+
+            const rawCols = Number(rawAppearance.gridColumns);
+            const safeGridColumns: AppearanceConfig['gridColumns'] = VALID_GRID_COLUMNS.has(
+              rawCols
+            )
+              ? (rawCols as AppearanceConfig['gridColumns'])
+              : baseAppearance.gridColumns;
+
+            let cleanGridPositions: Record<string, GridPosition> | undefined;
+            if (
+              rawAppearance.gridPositions &&
+              typeof rawAppearance.gridPositions === 'object' &&
+              !Array.isArray(rawAppearance.gridPositions)
+            ) {
+              cleanGridPositions = {};
+              for (const [rawKey, rawPos] of Object.entries(rawAppearance.gridPositions)) {
+                if (!rawPos || typeof rawPos !== 'object') continue;
+                const posRec = rawPos as unknown as Record<string, unknown>;
+                const colVal = Number(posRec.col);
+                const rowVal = Number(posRec.row);
+                if (
+                  !Number.isFinite(colVal) ||
+                  !Number.isFinite(rowVal) ||
+                  colVal < 0 ||
+                  rowVal < 0
+                ) {
+                  continue;
+                }
+                const safePos: GridPosition = {
+                  col: Math.min(safeGridColumns - 1, Math.max(0, Math.round(colVal))),
+                  row: Math.min(199, Math.max(0, Math.round(rowVal))),
+                };
+
+                const parsedFolderId = parseFolderSortableId(rawKey);
+                if (parsedFolderId) {
+                  const mappedFolderId = folderIdMap.get(parsedFolderId) ?? parsedFolderId;
+                  if (liveFolderIds.has(mappedFolderId)) {
+                    cleanGridPositions[toFolderSortableId(mappedFolderId)] = safePos;
+                  }
+                } else {
+                  const mappedBmId = bookmarkIdMap.get(rawKey) ?? rawKey;
+                  if (
+                    liveBookmarksById.has(mappedBmId) &&
+                    !assignedBookmarkIds.has(mappedBmId)
+                  ) {
+                    cleanGridPositions[mappedBmId] = safePos;
+                  }
+                }
+              }
+            }
+
+            return {
+              ...baseAppearance,
               ...rawAppearance,
-              ...(remappedDockIds !== undefined ? { dockBookmarkIds: remappedDockIds } : {}),
+              gridColumns: safeGridColumns,
+              folders: cleanFolders,
+              gridPositions: cleanGridPositions,
+              ...(cleanDockIds !== undefined ? { dockBookmarkIds: cleanDockIds } : {}),
             };
+          };
+
+          if (parsed.appearance && typeof parsed.appearance === 'object') {
+            nextAppearance = sanitizeAppearanceRelations(
+              parsed.appearance as Partial<AppearanceConfig>,
+              DEFAULT_APPEARANCE
+            );
             setAppearance(nextAppearance);
             broadcastPatch.appearance = nextAppearance;
             settingsChanged = true;
             importedAny = true;
+          } else if (importedAny) {
+            // 若旧版备份未携带 appearance 字段但覆盖了 groups/bookmarks，同步清洗当前 appearance 中的陈旧孤儿引用
+            nextAppearance = sanitizeAppearanceRelations(nextAppearance, nextAppearance);
+            setAppearance(nextAppearance);
+            broadcastPatch.appearance = nextAppearance;
+            settingsChanged = true;
           }
 
           if (settingsChanged) {
@@ -267,6 +432,15 @@ export function useBackupActions({
           }
 
           if (importedAny) {
+            latestSnapshotRef.current = {
+              ...latestSnapshotRef.current,
+              groups: resolvedGroups,
+              bookmarks: resolvedBookmarks,
+              engines: nextEngines,
+              appearance: nextAppearance,
+              activeGroupId: resolvedGroups[0]?.id || latestSnapshotRef.current.activeGroupId,
+              ...(settingsChanged ? { settingsUpdatedAtMs: now } : {}),
+            };
             broadcastState(broadcastPatch);
             pushSyncEvent(`已从 ${file.name} 恢复全量备份并写入同步队列`, 'sse', true);
             pushNotice(`已导入备份：${file.name}`);
@@ -300,9 +474,12 @@ export function useBackupActions({
     pushNotice('已恢复默认工作台数据');
   }, [resetAllWorkspaceData, pushSyncEvent, pushNotice]);
 
-  return {
-    handleExportJson,
-    handleImportJson,
-    handleResetDemo,
-  };
+  return useMemo(
+    () => ({
+      handleExportJson,
+      handleImportJson,
+      handleResetDemo,
+    }),
+    [handleExportJson, handleImportJson, handleResetDemo]
+  );
 }

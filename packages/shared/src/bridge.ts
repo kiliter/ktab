@@ -22,6 +22,7 @@ export interface BridgeGroupSummary {
   id: string;
   name: string;
   accent: string;
+  sortOrder?: number;
 }
 
 export interface KtabReadyPayload {
@@ -209,7 +210,7 @@ const ALL_BRIDGE_TYPE_SET: ReadonlySet<string> = new Set([
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function isKtabBridgeMessage(data: unknown): data is KtabBridgeMessage {
@@ -219,7 +220,13 @@ export function isKtabBridgeMessage(data: unknown): data is KtabBridgeMessage {
   if (data.channel !== undefined && data.channel !== KTAB_BRIDGE_CHANNEL) {
     return false;
   }
-  return ALL_BRIDGE_TYPE_SET.has(data.type);
+  if (!ALL_BRIDGE_TYPE_SET.has(data.type)) {
+    return false;
+  }
+  if (data.type === BRIDGE_MESSAGE_TYPES.READY) {
+    return data.payload === undefined || isRecord(data.payload);
+  }
+  return isRecord(data.payload);
 }
 
 export function isKtabWebToExtMessage(data: unknown): data is KtabWebToExtMessage {

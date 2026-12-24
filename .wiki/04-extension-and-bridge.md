@@ -168,7 +168,7 @@ sequenceDiagram
 
 ### 1. L2 双速高清图标抓取与 WebP 压缩管道（[image.ts](../packages/extension/src/image.ts)）
 
-`captureFaviconL2()` 按场景区分 **快速预览模式**（`allowHostFetch: false`，供 `handleListOpenTabs` 并发转换已开标签页 `16×16` 列表小图标，`<20ms` 零网页抓取）与 **高清保存模式**（`allowHostFetch: true`，供快捷收藏落库、地址输入解析、Popup 与右键菜单保存，目标 `>= 128px`）：
+`captureFaviconL2()` 按场景区分 **快速预览模式**（`allowHostFetch: false`，供 `handleListOpenTabs` 并发转换已开标签页 `16×16` 列表小图标，`<20ms` 零网页抓取）与 **高清保存模式**（`allowHostFetch: true`，供快捷收藏落库、地址输入解析、Popup 与右键菜单保存，先 0ms 读取 `/_favicon/` 作为保底基线，再以 `3400ms` 总截止时间约束网络探测，严格小于前端 `4500ms` 桥接超时；所有远端下载均通过 `Content-Length` 预检 + `ReadableStream` 分块限流读取，超限立即 `reader.cancel()`）：
 
 1. **实时标签页基线（`fallbackFavIconUrl` / 已开标签反查）**：
    - 同时支持标准 `http(s)://` 图标与 Discourse（如 `linux.do`）`<canvas>` 动态生成的 `data:image/png;base64,...` / 内联 `data:image/svg+xml,...`（通过 `dataImageUriToBlob` 解码）；
@@ -180,7 +180,7 @@ sequenceDiagram
    - Chrome 原生 `/_favicon/?pageUrl=...` 在缓存未命中时仍返回 `200 OK` 的内置灰色线框地球 PNG；`fetchRealChromeCachedFavicon` 通过请求不存在域名哨兵 `https://ktab-nonexistent-favicon-sentinel.invalid/` 缓存默认灰地球字节签名，并用 `areBytesIdentical` 100% 剔除假阳性灰地球；
    - 若内网 SPA 子路由（如 `http://dtf.js.cmcc:32101/ai-dmp/...`）未命中 `/_favicon/`，自动回退查询同源根路径 `${origin}/` 命中主站缓存图标。
 4. **无损矢量保留与 Retina WebP 压缩（`<=256px`）**：
-   - 矢量 `image/svg+xml` **原样无损输出 DataURL，严禁送入 Canvas 栅格化**；
+   - 矢量 `image/svg+xml`（体积上限 `<= 256KB`，头部嗅探窗口 `1024B`）**原样无损输出 DataURL，严禁送入 Canvas 栅格化**；
    - 位图通过 `createImageBitmap` + `OffscreenCanvas`（开启 `imageSmoothingQuality = 'high'`，`Math.min(1, 256 / maxDim)` 绝不放大低分小图）压缩为 `<= 256px` 的高清 `image/webp`（quality `0.92`）。
 
 ### 2. 右键菜单与 Popup 免二次登录直传（[background.ts](../packages/extension/src/background.ts)、[popup.ts](../packages/extension/src/popup/popup.ts)、[pocketbase.ts](../packages/extension/src/pocketbase.ts)）
@@ -188,6 +188,6 @@ sequenceDiagram
 - **右键菜单**：`chrome.runtime.onInstalled` 注册 `收藏到 ktab`（支持 `page` 与 `link` 上下文）。若尚未同步登录态，自动打开 `newtab.html` 引导单次登录；已同步则抓取图标并直传 PocketBase，使用 `flashBadge()` 闪烁绿标 `OK` 或红标 `!`。
   - **定时器防覆盖**：`flashBadge()` 通过 `badgeClearTimers: Map<string, ReturnType<typeof setTimeout>>` 按 `tabId`（或 `__global__`）管理清理定时器，连续多次收藏时先 `clearTimeout` 旧定时器，避免前一次的 2.6s 定时器提前抹掉最新状态徽章。
 - **Popup 弹窗**：
-  - 打开即从本地缓存瞬时渲染分组列表，并将 `captureFaviconL2()` 与 `fetchPocketBaseGroups()` 解耦为独立异步流水线（远端拉取分组慢时绝不阻塞图标预览，图标抓取慢时也绝不阻塞分组切换与提交）。
-  - 支持编辑标题、选择分组（自动记住 `lastGroupId`）与填写可选环境标签（按环境名称自动推断色系，零手动颜色选择下拉框）。
-- **PocketBase 记录格式**：`createPocketBaseBookmark()` 全面复用 `@ktab/shared` 的 `generatePbId()`、`midpointOrder()`（基于当前组末尾 `sort_order` 追加，不再混用 `Date.now()` 毫秒级大整数）、`deriveDeterministicBadge()`、`formatShortHost()` 与 `PB_FIELD_LIMITS`；若新账号尚无任何分组则自动创建合法 15 位 ID 的默认分组「常用工作台」（绝不写入伪 ID `'default'`）；当已作为二进制 `icon_file` 上传 WebP 图标时，`icon_value` 置空以避免单条记录双份冗余存储 Base64 字符串。
+  - 打开即从本地缓存瞬时渲染分组列表，并将 `captureFaviconL2()` 与 `fetchPocketBaseGroups()` 解耦为独立异步流水线（提交时若抓图未完则通过 `Promise.race` 最多等待 `1500ms`，防止秒点提交丢失高清图标）。
+  - 支持编辑 Link 标题、选择分组（自动记住 `lastGroupId`）与填写可选环境标签（直接复用 `@ktab/shared` `inferEnvTone` 自动推断色系，零手动颜色选择下拉框）。
+- **PocketBase 记录格式**：`createPocketBaseBookmark()` 全面复用 `@ktab/shared` 的 `generatePbId()`、`midpointOrder()`、`mimeToIconFilename(blob.type)`、`deriveDeterministicBadge()`、`formatShortHost()` 与 `PB_FIELD_LIMITS`；若新账号尚无任何分组则自动创建合法 15 位 ID 的默认分组「常用工作台」；当已作为二进制 `icon_file` 上传图标时，`icon_value` 置空避免双份冗余存储。

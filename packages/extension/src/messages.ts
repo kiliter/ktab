@@ -57,12 +57,16 @@ type ExtensionRuntimeRequest =
   | RuntimeOpenUrlReq;
 
 export function isExtensionRuntimeRequest(value: unknown): value is ExtensionRuntimeRequest {
-  if (typeof value !== 'object' || value === null) return false;
-  const kind = (value as { kind?: unknown }).kind;
-  return (
-    kind === 'EXT_FETCH_FAVICON' ||
-    kind === 'EXT_CAPTURE_ACTIVE_TAB' ||
-    kind === 'EXT_LIST_OPEN_TABS' ||
-    kind === 'EXT_OPEN_URL'
-  );
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  switch (rec.kind) {
+    case 'EXT_FETCH_FAVICON':
+    case 'EXT_OPEN_URL':
+      return typeof rec.url === 'string';
+    case 'EXT_CAPTURE_ACTIVE_TAB':
+    case 'EXT_LIST_OPEN_TABS':
+      return true;
+    default:
+      return false;
+  }
 }

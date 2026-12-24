@@ -173,7 +173,7 @@ export const AdminUsersSection: React.FC<Props> = ({ userSession, onRequestConfi
                       onRequestConfirm({
                         title: `删除成员账号「${u.email}」？`,
                         description:
-                          '删除后该账号及其名下的全部书签与分组数据将被级联清除且不可恢复。',
+                          '删除后该账号及其名下的全部 Link、文件夹与分组数据将被级联清除且不可恢复。',
                         confirmText: '确认删除',
                         onConfirm: () => {
                           if (!userSession.token) return;

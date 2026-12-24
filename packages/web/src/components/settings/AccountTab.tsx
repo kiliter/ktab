@@ -53,7 +53,7 @@ export const AccountTab: React.FC<Props> = ({
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Pinned Account Header Card (never scrolls out of view) */}
-      <div className="shrink-0 px-6 pt-5 pb-4 border-b border-[#C89E42]/20">
+      <div className="shrink-0 px-4 py-3 sm:px-6 sm:pt-5 sm:pb-4 border-b border-[#C89E42]/20">
         {userSession ? (
           <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-50/90 to-indigo-50/70 border border-sky-200/70 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
@@ -128,7 +128,7 @@ export const AccountTab: React.FC<Props> = ({
       </div>
 
       {/* Independent Scrollable Security & Token Sections */}
-      <div className="flex-1 min-h-0 overflow-y-auto ktab-scroll px-6 py-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto ktab-scroll px-4 py-3.5 sm:px-6 sm:py-4 space-y-4">
         {isAdmin && userSession?.token && (
           <AdminUsersSection userSession={userSession} onRequestConfirm={onRequestConfirm} />
         )}

@@ -1,4 +1,11 @@
-import type { SyncEntity } from './schema.js';
+import type {
+  AppearanceConfig,
+  BookmarkRecord,
+  GridPosition,
+  GroupRecord,
+  SyncEntity,
+  WorkspaceFolder,
+} from './schema.js';
 
 /** 默认 Tombstone 保留时长：30 天 (ms) */
 export const DEFAULT_TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -154,4 +161,289 @@ export function compactTombstones<T extends SyncEntity>(
     }
     return record.deletedAtMs! > cutoff;
   });
+}
+
+const FOLDER_GRID_KEY_PREFIX = 'folder-item:';
+
+function isPlainRecord<T = unknown>(val: unknown): val is Record<string, T> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function isValidGridPosition(pos: unknown): pos is GridPosition {
+  return (
+    isPlainRecord(pos) &&
+    typeof pos.col === 'number' &&
+    Number.isFinite(pos.col) &&
+    typeof pos.row === 'number' &&
+    Number.isFinite(pos.row)
+  );
+}
+
+/**
+ * 当远端 `user_settings.updated_at_ms` 较新，而本地 Outbox 存在尚未同步的 `user_settings` 时：
+ * 以远端较新的 `remoteApp` 为基底（保留远端 Agent 更新的 `dockBookmarkIds` / 外观开关），
+ * 对 `appearance.folders`（按 `id` + `updatedAtMs` LWW 归并，并基于 `baseSyncAtMs` 水位线保留本地新建文件夹）
+ * 与 `appearance.gridPositions` 做字段级智能合并，防止远端修改 Dock 时整包抹掉本地刚建的文件夹与摆放坐标。
+ */
+export function mergeAppearanceOnConflict(
+  localApp: AppearanceConfig,
+  localUpdatedAtMs: number,
+  remoteApp: AppearanceConfig,
+  baseSyncAtMs = 0
+): { appearance: AppearanceConfig; hasLocalAdditions: boolean } {
+  const remoteFolders = Array.isArray(remoteApp.folders) ? remoteApp.folders : [];
+  const localFolders = Array.isArray(localApp.folders) ? localApp.folders : [];
+
+  const remoteById = new Map<string, WorkspaceFolder>();
+  for (const rf of remoteFolders) {
+    if (rf && typeof rf.id === 'string' && rf.id) {
+      remoteById.set(rf.id, rf);
+    }
+  }
+
+  const mergedFolderMap = new Map<string, WorkspaceFolder>(remoteById);
+  let foldersDiffFromRemote = false;
+
+  for (const lf of localFolders) {
+    if (!lf || typeof lf.id !== 'string' || !lf.id) continue;
+    const rf = remoteById.get(lf.id);
+    if (rf) {
+      const localTs = Number.isFinite(lf.updatedAtMs) ? lf.updatedAtMs : 0;
+      const remoteTs = Number.isFinite(rf.updatedAtMs) ? rf.updatedAtMs : 0;
+      if (localTs > remoteTs) {
+        mergedFolderMap.set(lf.id, {
+          ...lf,
+          bookmarkIds: Array.isArray(lf.bookmarkIds) ? [...lf.bookmarkIds] : [],
+        });
+        foldersDiffFromRemote = true;
+      }
+    } else {
+      // 仅存在于本地的文件夹：若其在水位线 baseSyncAtMs 之后新建/更新（或首次尚未完成同步），予以保留
+      const folderTs =
+        Number.isFinite(lf.updatedAtMs) && lf.updatedAtMs > 0
+          ? lf.updatedAtMs
+          : localUpdatedAtMs;
+      if (baseSyncAtMs <= 0 || folderTs > baseSyncAtMs) {
+        mergedFolderMap.set(lf.id, {
+          ...lf,
+          bookmarkIds: Array.isArray(lf.bookmarkIds) ? [...lf.bookmarkIds] : [],
+        });
+        foldersDiffFromRemote = true;
+      }
+    }
+  }
+
+  const mergedFolders = Array.from(mergedFolderMap.values()).sort(
+    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+  );
+
+  const remoteGrid = isPlainRecord<GridPosition>(remoteApp.gridPositions)
+    ? remoteApp.gridPositions
+    : {};
+  const localGrid = isPlainRecord<GridPosition>(localApp.gridPositions)
+    ? localApp.gridPositions
+    : {};
+
+  // 先铺入本地坐标（保留本地新文件夹 folder-item:<id> 及新拖放坐标），再叠加较新的远端坐标
+  const mergedGrid: Record<string, GridPosition> = {};
+  let gridDiffFromRemote = false;
+
+  for (const [key, pos] of Object.entries(localGrid)) {
+    if (!isValidGridPosition(pos)) continue;
+    // 若对应的是已被远端明确删除的旧文件夹，则不从本地带回死坐标
+    if (key.startsWith(FOLDER_GRID_KEY_PREFIX)) {
+      const fid = key.slice(FOLDER_GRID_KEY_PREFIX.length);
+      if (!mergedFolderMap.has(fid)) continue;
+    }
+    mergedGrid[key] = { col: pos.col, row: pos.row };
+    if (!(key in remoteGrid)) {
+      gridDiffFromRemote = true;
+    }
+  }
+  for (const [key, pos] of Object.entries(remoteGrid)) {
+    if (!isValidGridPosition(pos)) continue;
+    mergedGrid[key] = { col: pos.col, row: pos.row };
+  }
+
+  const nextAppearance: AppearanceConfig = {
+    ...remoteApp,
+    ...(mergedFolders.length > 0 || localApp.folders !== undefined || remoteApp.folders !== undefined
+      ? { folders: mergedFolders }
+      : {}),
+    ...(Object.keys(mergedGrid).length > 0 ||
+    localApp.gridPositions !== undefined ||
+    remoteApp.gridPositions !== undefined
+      ? { gridPositions: mergedGrid }
+      : {}),
+  };
+
+  return {
+    appearance: nextAppearance,
+    hasLocalAdditions: foldersDiffFromRemote || gridDiffFromRemote,
+  };
+}
+
+export interface SanitizeAppearanceOptions {
+  /** 当前合并后的全量存活分组 */
+  activeGroups: readonly Pick<GroupRecord, 'id'>[];
+  /** 当前合并后的全量存活书签（含最新 groupId） */
+  activeBookmarks: readonly Pick<BookmarkRecord, 'id' | 'groupId'>[];
+  /** 可选：合并前的本地书签列表，用于检测跨分组移动后需要清除旧分组 gridPositions 的条目 */
+  previousBookmarks?: readonly Pick<BookmarkRecord, 'id' | 'groupId'>[];
+}
+
+/**
+ * 清洗 `appearance` 中的孤儿引用与跨分组脏状态：
+ * 1. `folders`：移除所属 `groupId` 已软删/不存在的文件夹；从 `bookmarkIds` 过滤已软删或 `bm.groupId !== folder.groupId` 的 ID；
+ * 2. `gridPositions`：移除已删 `folder-item:<id>`、已删 `bookmark.id`、跨分组移动了的 `bookmark.id` 以及已进入文件夹内的 `bookmark.id`；
+ * 3. `dockBookmarkIds`：过滤已软删/不存在的 `bookmark.id`。
+ * 若无任何孤儿变更，原样返回入参引用（`changed: false`）。
+ */
+export function sanitizeAppearanceReferences(
+  appearance: AppearanceConfig,
+  options: SanitizeAppearanceOptions
+): { appearance: AppearanceConfig; changed: boolean } {
+  const { activeGroups, activeBookmarks, previousBookmarks } = options;
+  const hasGroupAuthority = activeGroups.length > 0;
+  const activeGroupIds = new Set<string>(activeGroups.map((g) => g.id));
+
+  const activeBmGroupMap = new Map<string, string>();
+  for (const bm of activeBookmarks) {
+    activeBmGroupMap.set(bm.id, bm.groupId);
+  }
+
+  const movedGroupBmIds = new Set<string>();
+  if (previousBookmarks) {
+    for (const prev of previousBookmarks) {
+      const nextGroupId = activeBmGroupMap.get(prev.id);
+      if (nextGroupId !== undefined && nextGroupId !== prev.groupId) {
+        movedGroupBmIds.add(prev.id);
+      }
+    }
+  }
+
+  let foldersChanged = false;
+  let nextFolders = appearance.folders;
+  const activeFolderIds = new Set<string>();
+  const inFolderBookmarkIds = new Set<string>();
+
+  if (Array.isArray(appearance.folders)) {
+    const cleanedFolders: WorkspaceFolder[] = [];
+    for (const folder of appearance.folders) {
+      if (!folder || typeof folder.id !== 'string') {
+        foldersChanged = true;
+        continue;
+      }
+      if (hasGroupAuthority && !activeGroupIds.has(folder.groupId)) {
+        foldersChanged = true;
+        continue;
+      }
+
+      const rawBmIds = Array.isArray(folder.bookmarkIds) ? folder.bookmarkIds : [];
+      const seenInThisFolder = new Set<string>();
+      const cleanedBmIds: string[] = [];
+      let bmListChanged = !Array.isArray(folder.bookmarkIds);
+
+      for (const bmId of rawBmIds) {
+        if (
+          typeof bmId === 'string' &&
+          !seenInThisFolder.has(bmId) &&
+          !inFolderBookmarkIds.has(bmId) &&
+          activeBmGroupMap.get(bmId) === folder.groupId
+        ) {
+          seenInThisFolder.add(bmId);
+          inFolderBookmarkIds.add(bmId);
+          cleanedBmIds.push(bmId);
+        } else {
+          bmListChanged = true;
+        }
+      }
+
+      activeFolderIds.add(folder.id);
+      if (bmListChanged) {
+        foldersChanged = true;
+        cleanedFolders.push({
+          ...folder,
+          bookmarkIds: cleanedBmIds,
+        });
+      } else {
+        cleanedFolders.push(folder);
+      }
+    }
+    if (cleanedFolders.length !== appearance.folders.length) {
+      foldersChanged = true;
+    }
+    if (foldersChanged) {
+      nextFolders = cleanedFolders;
+    }
+  }
+
+  let dockChanged = false;
+  let nextDockIds = appearance.dockBookmarkIds;
+  if (Array.isArray(appearance.dockBookmarkIds)) {
+    const seenDock = new Set<string>();
+    const cleanedDock: string[] = [];
+    for (const bmId of appearance.dockBookmarkIds) {
+      if (typeof bmId === 'string' && !seenDock.has(bmId) && activeBmGroupMap.has(bmId)) {
+        seenDock.add(bmId);
+        cleanedDock.push(bmId);
+      } else {
+        dockChanged = true;
+      }
+    }
+    if (cleanedDock.length !== appearance.dockBookmarkIds.length) {
+      dockChanged = true;
+    }
+    if (dockChanged) {
+      nextDockIds = cleanedDock;
+    }
+  }
+
+  let gridChanged = false;
+  let nextGrid = appearance.gridPositions;
+  if (isPlainRecord<GridPosition>(appearance.gridPositions)) {
+    const cleanedGrid: Record<string, GridPosition> = {};
+    const hasFolderList = Array.isArray(appearance.folders);
+    for (const [key, pos] of Object.entries(appearance.gridPositions)) {
+      if (!isValidGridPosition(pos)) {
+        gridChanged = true;
+        continue;
+      }
+      if (key.startsWith(FOLDER_GRID_KEY_PREFIX)) {
+        const folderId = key.slice(FOLDER_GRID_KEY_PREFIX.length);
+        if (!hasFolderList || !activeFolderIds.has(folderId)) {
+          gridChanged = true;
+          continue;
+        }
+        cleanedGrid[key] = pos;
+      } else {
+        if (
+          !activeBmGroupMap.has(key) ||
+          inFolderBookmarkIds.has(key) ||
+          movedGroupBmIds.has(key)
+        ) {
+          gridChanged = true;
+          continue;
+        }
+        cleanedGrid[key] = pos;
+      }
+    }
+    if (gridChanged) {
+      nextGrid = cleanedGrid;
+    }
+  }
+
+  if (!foldersChanged && !dockChanged && !gridChanged) {
+    return { appearance, changed: false };
+  }
+
+  return {
+    appearance: {
+      ...appearance,
+      ...(foldersChanged ? { folders: nextFolders } : {}),
+      ...(dockChanged ? { dockBookmarkIds: nextDockIds } : {}),
+      ...(gridChanged ? { gridPositions: nextGrid } : {}),
+    },
+    changed: true,
+  };
 }

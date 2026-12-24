@@ -1,5 +1,26 @@
 import type { GridPosition } from '../types';
 
+export const FOLDER_DROPPABLE_PREFIX = 'folder:';
+export const FOLDER_SORTABLE_PREFIX = 'folder-item:';
+
+export function toFolderDroppableId(folderId: string): string {
+  return `${FOLDER_DROPPABLE_PREFIX}${folderId}`;
+}
+
+export function parseFolderDroppableId(rawId: string): string | null {
+  if (!rawId.startsWith(FOLDER_DROPPABLE_PREFIX)) return null;
+  return rawId.slice(FOLDER_DROPPABLE_PREFIX.length) || null;
+}
+
+export function toFolderSortableId(folderId: string): string {
+  return `${FOLDER_SORTABLE_PREFIX}${folderId}`;
+}
+
+export function parseFolderSortableId(rawId: string): string | null {
+  if (!rawId.startsWith(FOLDER_SORTABLE_PREFIX)) return null;
+  return rawId.slice(FOLDER_SORTABLE_PREFIX.length) || null;
+}
+
 export interface FreeGridItemSpec {
   id: string;
   w: number;
@@ -58,35 +79,51 @@ export function findFirstFreeSlot(
   maxCols: number,
   startRow = 0
 ): GridPosition {
-  const safeW = Math.max(1, Math.min(w, maxCols));
+  const safeMaxCols = Math.max(1, maxCols);
+  const safeW = Math.max(1, Math.min(w, safeMaxCols));
   const safeH = Math.max(1, h);
-  for (let row = Math.max(0, startRow); row < 200; row++) {
-    for (let col = 0; col <= maxCols - safeW; col++) {
-      if (canPlaceAt(occupied, col, row, safeW, safeH, maxCols)) {
+  const safeStartRow = Math.max(0, Math.round(startRow));
+  const maxRowLimit = Math.max(
+    safeStartRow + Math.ceil(occupied.size / safeMaxCols) + safeH + 64,
+    240
+  );
+  for (let row = safeStartRow; row < maxRowLimit; row++) {
+    for (let col = 0; col <= safeMaxCols - safeW; col++) {
+      if (canPlaceAt(occupied, col, row, safeW, safeH, safeMaxCols)) {
         return { col, row };
       }
     }
   }
-  return { col: 0, row: Math.max(0, startRow) };
+  return { col: 0, row: maxRowLimit };
 }
 
 /**
  * 为自由桌面网格中所有条目（Link 与文件夹）解析精确的 (col, row, w, h) 坐标：
  * - 已有坐标的条目严格留在原坐标（绝不自动往前吸紧重排），仅在超出列宽或重叠时就近避让；
+ * - 支持可选 `priorityAnchorId`（如正在缩放的文件夹），优先锁定其锚点防止被排在前面的邻居踢飞；
  * - 未分配过坐标的新条目自动填入第一个空闲槽位。
  */
 export function resolveFreeGridLayout(
   items: readonly FreeGridItemSpec[],
   savedPositions: Readonly<Record<string, GridPosition>> | undefined,
-  maxCols: number
+  maxCols: number,
+  priorityAnchorId?: string
 ): FreeGridLayoutResult {
   const safeMaxCols = Math.max(1, maxCols);
   const occupied = new Set<string>();
   const placements = new Map<string, PlacedGridItem>();
   const unplaced: FreeGridItemSpec[] = [];
 
+  const orderedFirstPass: FreeGridItemSpec[] =
+    priorityAnchorId && items.some((it) => it.id === priorityAnchorId)
+      ? [
+          ...items.filter((it) => it.id === priorityAnchorId),
+          ...items.filter((it) => it.id !== priorityAnchorId),
+        ]
+      : [...items];
+
   // 第一遍：优先锁定所有已保存过自由坐标的条目，防止新元素或未保存项挤走用户手摆的图案
-  for (const item of items) {
+  for (const item of orderedFirstPass) {
     const w = Math.max(1, Math.min(item.w, safeMaxCols));
     const h = Math.max(1, item.h);
     const saved = savedPositions?.[item.id];
@@ -150,10 +187,11 @@ export function findOverlappingEntries(
 }
 
 /**
- * 计算将 movingId 放置到 (targetCol, targetRow) 后的新坐标补丁：
+ * 计算将 movingId 放置到 (targetCol, targetRow)（或原地缩放为 movingW×movingH）后的新坐标补丁：
  * - 目标空闲：直接精确落位，其他所有条目纹丝不动；
- * - 1×1 Link 落到另一枚 1×1 Link 上：优雅互换两个坐标；
- * - 其余多格重叠情况：拒绝覆盖或将目标顺延至最近空位，确保 0 重叠。
+ * - 桌面已有源坐标的 1×1 Link 落到另一枚 1×1 Link 上：优雅互换两个坐标；
+ * - 从文件夹拖出无桌面源坐标的 Link 落在已有卡片上，或大文件夹移动/缩放覆盖已有图标区：
+ *   以 movingId 为优先锚点锁定在 (col, row)，将冲突邻居按 (row, col) 顺序就近顺延至最近空槽，确保 0 重叠。
  */
 export function computeFreeGridDropUpdate(params: {
   placements: ReadonlyMap<string, PlacedGridItem>;
@@ -172,7 +210,13 @@ export function computeFreeGridDropUpdate(params: {
   const row = Math.max(0, Math.round(params.targetRow));
 
   const current = placements.get(movingId);
-  if (current && current.col === col && current.row === row) {
+  if (
+    current &&
+    current.col === col &&
+    current.row === row &&
+    current.w === w &&
+    current.h === h
+  ) {
     return null;
   }
 
@@ -191,7 +235,8 @@ export function computeFreeGridDropUpdate(params: {
     };
   }
 
-  // 其他情况（如大文件夹落到已有图标区）：先把 movingId 放在目标处，将冲突条目顺延至最近空槽
+  // 其他情况（如从文件夹拖出无桌面源坐标的 Link、大文件夹落位或原地拉大）：
+  // 先把 movingId 锚定在目标处，再将冲突条目按视觉顺序就近顺延至最近空槽
   const occupied = new Set<string>();
   const hitIds = new Set(hits.map((x) => x.id));
   for (const p of placements.values()) {
@@ -203,7 +248,8 @@ export function computeFreeGridDropUpdate(params: {
   const updates: Record<string, GridPosition> = {
     [movingId]: { col, row },
   };
-  for (const hit of hits) {
+  const orderedHits = [...hits].sort((a, b) => a.row - b.row || a.col - b.col);
+  for (const hit of orderedHits) {
     const nextPos = findFirstFreeSlot(occupied, hit.w, hit.h, safeMaxCols, hit.row);
     markOccupied(occupied, nextPos.col, nextPos.row, hit.w, hit.h);
     updates[hit.id] = nextPos;

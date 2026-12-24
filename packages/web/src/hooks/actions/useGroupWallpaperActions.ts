@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
 import { GROUP_ACCENT_PALETTE, generatePbId, midpointOrder } from '@ktab/shared';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
@@ -17,6 +17,7 @@ import type {
   SyncLogEntry,
   WallpaperGalleryItem,
 } from '../../types';
+import { toFolderSortableId } from '../../utils/freeGrid';
 import { detectImageTone, seedWallpaperTones } from '../../utils/wallpaperTone';
 
 interface GroupWallpaperActionParams {
@@ -224,7 +225,7 @@ export function useGroupWallpaperActions({
 
   const handleDeleteGroup = useCallback(
     (id: string) => {
-      const { groups, bookmarks, activeGroupId } = latestSnapshotRef.current;
+      const { groups, bookmarks, appearance, engines, activeGroupId } = latestSnapshotRef.current;
       if (groups.length <= 1) {
         pushNotice('至少需要保留 1 个分组');
         return;
@@ -234,23 +235,134 @@ export function useGroupWallpaperActions({
       const remaining = groups.filter((g) => g.id !== id);
       const fallbackGroup = remaining[0];
       const affectedBookmarks = bookmarks.filter((b) => b.groupId === id);
+      const existingFolders = appearance.folders ?? [];
+      const affectedFolders = existingFolders.filter((f) => f.groupId === id);
 
-      let nextBookmarks = bookmarks;
-      if (affectedBookmarks.length > 0 && fallbackGroup) {
-        nextBookmarks = bookmarks.map((b) =>
-          b.groupId === id ? { ...b, groupId: fallbackGroup.id, updatedAtMs: now } : b
-        );
-        setBookmarks(nextBookmarks);
-        for (const bm of affectedBookmarks) {
-          const moved: BookmarkItem = { ...bm, groupId: fallbackGroup.id, updatedAtMs: now };
-          enqueueMutation('bookmarks', moved.id, 'upsert', moved, now);
+      let fallbackTailOrder: number | undefined;
+      if (fallbackGroup) {
+        for (const b of bookmarks) {
+          if (b.groupId === fallbackGroup.id) {
+            const ord = b.sortOrder ?? 0;
+            if (fallbackTailOrder === undefined || ord > fallbackTailOrder) {
+              fallbackTailOrder = ord;
+            }
+          }
+        }
+        for (const f of existingFolders) {
+          if (f.groupId === fallbackGroup.id) {
+            if (fallbackTailOrder === undefined || f.sortOrder > fallbackTailOrder) {
+              fallbackTailOrder = f.sortOrder;
+            }
+          }
         }
       }
 
+      let nextBookmarks = bookmarks;
+      if (affectedBookmarks.length > 0 && fallbackGroup) {
+        const migratedOrderMap = new Map<string, number>();
+        for (const bm of affectedBookmarks) {
+          fallbackTailOrder = midpointOrder(fallbackTailOrder, undefined);
+          migratedOrderMap.set(bm.id, fallbackTailOrder);
+        }
+        nextBookmarks = bookmarks.map((b) =>
+          b.groupId === id
+            ? {
+                ...b,
+                groupId: fallbackGroup.id,
+                sortOrder: migratedOrderMap.get(b.id) ?? b.sortOrder,
+                updatedAtMs: now,
+              }
+            : b
+        );
+        setBookmarks(nextBookmarks);
+        for (const bm of nextBookmarks) {
+          if (bm.groupId === fallbackGroup.id && migratedOrderMap.has(bm.id)) {
+            enqueueMutation('bookmarks', bm.id, 'upsert', bm, now);
+          }
+        }
+      }
+
+      // 同步迁移该分组下的文件夹至 fallbackGroup.id，并清除所有被迁移 Link 与文件夹在扁平 gridPositions 中的旧分组坐标
+      let nextAppearance = appearance;
+      let appearanceChanged = false;
+
+      let nextFolders = appearance.folders;
+      if (affectedFolders.length > 0) {
+        if (fallbackGroup) {
+          nextFolders = existingFolders.map((f) => {
+            if (f.groupId !== id) return f;
+            fallbackTailOrder = midpointOrder(fallbackTailOrder, undefined);
+            return {
+              ...f,
+              groupId: fallbackGroup.id,
+              sortOrder: fallbackTailOrder,
+              updatedAtMs: now,
+            };
+          });
+        } else {
+          nextFolders = existingFolders.filter((f) => f.groupId !== id);
+        }
+        appearanceChanged = true;
+      }
+
+      let nextGridPositions = appearance.gridPositions;
+      if (nextGridPositions && (affectedBookmarks.length > 0 || affectedFolders.length > 0)) {
+        const cloned = { ...nextGridPositions };
+        let deletedAnyPos = false;
+        for (const bm of affectedBookmarks) {
+          if (bm.id in cloned) {
+            delete cloned[bm.id];
+            deletedAnyPos = true;
+          }
+        }
+        for (const f of affectedFolders) {
+          const folderKey = toFolderSortableId(f.id);
+          if (folderKey in cloned) {
+            delete cloned[folderKey];
+            deletedAnyPos = true;
+          }
+        }
+        if (deletedAnyPos) {
+          nextGridPositions = cloned;
+          appearanceChanged = true;
+        }
+      }
+
+      if (appearanceChanged) {
+        nextAppearance = {
+          ...appearance,
+          ...(nextFolders !== appearance.folders ? { folders: nextFolders } : {}),
+          ...(nextGridPositions !== appearance.gridPositions
+            ? { gridPositions: nextGridPositions }
+            : {}),
+        };
+        setAppearance(nextAppearance);
+        setSettingsUpdatedAtMs(now);
+        enqueueMutation(
+          'user_settings',
+          'singleton',
+          'upsert',
+          { appearance: nextAppearance, engines },
+          now
+        );
+      }
+
+      const nextActiveGroupId =
+        activeGroupId === id && fallbackGroup ? fallbackGroup.id : activeGroupId;
       setGroups(remaining);
       if (activeGroupId === id && fallbackGroup) {
         setActiveGroupId(fallbackGroup.id);
       }
+      latestSnapshotRef.current = {
+        ...latestSnapshotRef.current,
+        groups: remaining,
+        bookmarks: nextBookmarks,
+        activeGroupId: nextActiveGroupId,
+        ...(appearanceChanged
+          ? { appearance: nextAppearance, settingsUpdatedAtMs: now }
+          : {}),
+      };
+
       if (target) {
         enqueueMutation(
           'groups',
@@ -259,18 +371,31 @@ export function useGroupWallpaperActions({
           { ...target, updatedAtMs: now, deletedAtMs: now },
           now
         );
-        broadcastState({ groups: remaining, bookmarks: nextBookmarks });
+        broadcastState({
+          groups: remaining,
+          bookmarks: nextBookmarks,
+          ...(appearanceChanged
+            ? { appearance: nextAppearance, engines, settingsUpdatedAtMs: now }
+            : {}),
+        });
         pushSyncEvent(`已删除分组「${target.name}」`, 'sse');
-        pushNotice(
-          affectedBookmarks.length > 0 && fallbackGroup
-            ? `已删除「${target.name}」，${affectedBookmarks.length} 个 Link 已移入「${fallbackGroup.name}」`
-            : `已删除分组「${target.name}」`
-        );
+        if ((affectedBookmarks.length > 0 || affectedFolders.length > 0) && fallbackGroup) {
+          const parts: string[] = [];
+          if (affectedBookmarks.length > 0) parts.push(`${affectedBookmarks.length} 个 Link`);
+          if (affectedFolders.length > 0) parts.push(`${affectedFolders.length} 个文件夹`);
+          pushNotice(
+            `已删除「${target.name}」，${parts.join('与')}已移入「${fallbackGroup.name}」`
+          );
+        } else {
+          pushNotice(`已删除分组「${target.name}」`);
+        }
       }
     },
     [
       latestSnapshotRef,
       setBookmarks,
+      setAppearance,
+      setSettingsUpdatedAtMs,
       setGroups,
       setActiveGroupId,
       enqueueMutation,
@@ -282,7 +407,7 @@ export function useGroupWallpaperActions({
 
   const requestDeleteGroup = useCallback(
     (id: string) => {
-      const { groups, bookmarks } = latestSnapshotRef.current;
+      const { groups, bookmarks, appearance } = latestSnapshotRef.current;
       if (groups.length <= 1) {
         pushNotice('至少需要保留 1 个分组');
         return;
@@ -291,17 +416,26 @@ export function useGroupWallpaperActions({
       if (!target) return;
       const remaining = groups.filter((g) => g.id !== id);
       const fallbackGroup = remaining[0];
-      let movedCount = 0;
+      let movedLinkCount = 0;
       for (const b of bookmarks) {
-        if (b.groupId === id) movedCount++;
+        if (b.groupId === id) movedLinkCount++;
+      }
+      let movedFolderCount = 0;
+      for (const f of appearance.folders ?? []) {
+        if (f.groupId === id) movedFolderCount++;
+      }
+
+      let description = '确认删除该空分组吗？删除后对应的分组壁纸配置也将一并移除。';
+      if ((movedLinkCount > 0 || movedFolderCount > 0) && fallbackGroup) {
+        const parts: string[] = [];
+        if (movedLinkCount > 0) parts.push(`${movedLinkCount} 个 Link`);
+        if (movedFolderCount > 0) parts.push(`${movedFolderCount} 个文件夹`);
+        description = `该分组下仍有 ${parts.join('与')}，删除分组后它们不会丢失，会自动迁移到「${fallbackGroup.name}」。`;
       }
 
       setConfirmDialog({
         title: `删除分组「${target.name}」？`,
-        description:
-          movedCount > 0 && fallbackGroup
-            ? `该分组下仍有 ${movedCount} 个 Link，删除分组后这些 Link 不会丢失，会自动迁移到「${fallbackGroup.name}」。`
-            : '确认删除该空分组吗？删除后对应的分组壁纸配置也将一并移除。',
+        description,
         confirmText: '确认删除',
         onConfirm: () => handleDeleteGroup(id),
       });
@@ -497,21 +631,40 @@ export function useGroupWallpaperActions({
     [latestSnapshotRef, handleChangeAppearance, pushSyncEvent]
   );
 
-  return {
-    handleChangeAppearance,
-    handleChangeEngines,
-    handleSelectGroup,
-    handleAddGroup,
-    handleRenameGroup,
-    handleChangeGroupAccent,
-    handleMoveGroup,
-    requestDeleteGroup,
-    handleSetGroupWallpaper,
-    handleUploadWallpaper,
-    handleDeleteGalleryWallpaper,
-    handleCycleWallpaper,
-    handlePinToDock,
-    handleUnpinFromDock,
-    handleMoveDockItem,
-  };
+  return useMemo(
+    () => ({
+      handleChangeAppearance,
+      handleChangeEngines,
+      handleSelectGroup,
+      handleAddGroup,
+      handleRenameGroup,
+      handleChangeGroupAccent,
+      handleMoveGroup,
+      requestDeleteGroup,
+      handleSetGroupWallpaper,
+      handleUploadWallpaper,
+      handleDeleteGalleryWallpaper,
+      handleCycleWallpaper,
+      handlePinToDock,
+      handleUnpinFromDock,
+      handleMoveDockItem,
+    }),
+    [
+      handleChangeAppearance,
+      handleChangeEngines,
+      handleSelectGroup,
+      handleAddGroup,
+      handleRenameGroup,
+      handleChangeGroupAccent,
+      handleMoveGroup,
+      requestDeleteGroup,
+      handleSetGroupWallpaper,
+      handleUploadWallpaper,
+      handleDeleteGalleryWallpaper,
+      handleCycleWallpaper,
+      handlePinToDock,
+      handleUnpinFromDock,
+      handleMoveDockItem,
+    ]
+  );
 }

@@ -216,10 +216,12 @@ export default {
       }
 
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      const html =
-        !ct || ct.includes('text/html') || ct.includes('application/xhtml')
-          ? await readBoundedHtmlHead(res, MAX_HTML_BYTES)
-          : '';
+      let html = '';
+      if (!ct || ct.includes('text/html') || ct.includes('application/xhtml')) {
+        html = await readBoundedHtmlHead(res, MAX_HTML_BYTES);
+      } else {
+        await res.body?.cancel().catch(() => {});
+      }
       const meta = extractHtmlMeta(html, finalUrl);
       const { title } = meta;
       let candidateUrls = meta.iconCandidates.length > 0 ? [...meta.iconCandidates] : [meta.iconUrl];
@@ -283,7 +285,7 @@ export default {
             const bytes = await readBoundedBytes(iconRes, MAX_ICON_BYTES);
             if (bytes) {
               const headText = new TextDecoder('utf-8', { fatal: false })
-                .decode(bytes.subarray(0, Math.min(bytes.byteLength, 256)))
+                .decode(bytes.subarray(0, Math.min(bytes.byteLength, 1024)))
                 .trimStart()
                 .toLowerCase();
               if (

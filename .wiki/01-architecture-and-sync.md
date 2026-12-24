@@ -80,17 +80,18 @@ flowchart LR
   - **活跃态冲突裁决**：双方均未删除时，`updatedAtMs` 更大者胜出；同毫秒平局由 `remote`（服务端规范态）确定性胜出。
 - **`filterActiveRecords(records)`**：过滤 Tombstone 供 UI 渲染。
 - **`compactTombstones(records, nowMs?, maxAgeMs?)`**：默认按 `DEFAULT_TOMBSTONE_TTL_MS`（30 天）定期清理过期 Tombstone，始终保留活跃记录与窗口内 Tombstone。
+- **`mergeAppearanceOnConflict(...)` & `sanitizeAppearanceReferences(...)`**：当远端 `user_settings.updated_at_ms` 较新但本地 Outbox 存在未冲洗变更时，对 `appearance.folders`（按 `id` + `updatedAtMs` LWW 及 `lastSyncAt` 水位线保留本地新建文件夹）与 `gridPositions` 做字段级无损合并；并在合并远端 `groups` / `bookmarks`（含软删墓碑）后，自动剔除已删分组下的 `folders`、失配或已删的 `bookmarkIds`、孤儿/入夹/跨组移动的 `gridPositions` 以及已删的 `dockBookmarkIds`。
 
 ### 2.4 扩展桥接协议、URL/编码、SSRF 网络校验与 HTML 解析（[`bridge.ts`](../packages/shared/src/bridge.ts) / [`url.ts`](../packages/shared/src/url.ts) / [`encoding.ts`](../packages/shared/src/encoding.ts) / [`net.ts`](../packages/shared/src/net.ts) / [`html-meta.ts`](../packages/shared/src/html-meta.ts)）
 
-- **`bridge.ts`**：定义 `KTAB_BRIDGE_CHANNEL = 'ktab-bridge'`、`BRIDGE_MESSAGE_TYPES`（`KTAB_READY`、`KTAB_AUTH_SYNC`、`KTAB_THEME_SYNC`、`KTAB_FETCH_FAVICON_REQ`/`RES`、`KTAB_CAPTURE_TAB_REQ`/`RES`、`KTAB_LIST_TABS_REQ`/`RES`、`KTAB_OPEN_URL`）、强类型联合体 `KtabWebToExtMessage` / `KtabExtToWebMessage`，以及零 DOM 依赖的 `createBridgeMessage`、`isKtab*Message`、`extractOrigin`、`isOriginAllowed`。
+- **`bridge.ts`**：定义 `KTAB_BRIDGE_CHANNEL = 'ktab-bridge'`、`BRIDGE_MESSAGE_TYPES`（`KTAB_READY`、`KTAB_AUTH_SYNC`、`KTAB_THEME_SYNC`、`KTAB_FETCH_FAVICON_REQ`/`RES`、`KTAB_CAPTURE_TAB_REQ`/`RES`、`KTAB_LIST_TABS_REQ`/`RES`、`KTAB_OPEN_URL`）、强类型联合体 `KtabWebToExtMessage` / `KtabExtToWebMessage`，以及零 DOM 依赖的 `createBridgeMessage`、`isKtab*Message`（含 `payload` 对象结构校验）、`extractOrigin`、`isOriginAllowed`。
 - **`url.ts`**：跨 `web`、`extension` 与 `cf-worker` 共享的纯函数与契约常量：
   - `normalizeHttpUrl(raw)` / `isHttpUrl(raw)` / `normalizeBaseUrl(raw)`：协议小写化、`//` 补 `https:`、无协议补 `https://`（兼容 `localhost:5178` / `192.168.x.x:8080`），并**严格拦截 `javascript:` / `vbscript:` / `data:` / `file:` / `ftp:` 等非 HTTP(S) 协议返回空串**；
   - `formatShortHost(url)` / `extractHostname(url)` / `deriveTitleFromUrl(url)`：纯正则解析主机、端口与路径；
-  - `deriveFallbackLetters(title, url)` / `deriveDeterministicBadge(urlOrTitle)` / `hashString(str)`：统一 Web 与扩展端 L4 确定性首字徽章与哈希色板；
+  - `deriveFallbackLetters(title, url)` / `deriveDeterministicBadge(urlOrTitle)` / `hashString(str)` / `inferEnvTone(label)`：统一全端 L4 确定性首字徽章、哈希色板与多环境标签色系自动推断（生产→`emerald`、灰度→`amber`、测试→`violet`、开发→`indigo`、本地→`cyan`、其他→`slate`）；
   - `decodeHtmlEntities(input)`：单遍正则解码命名/十进制/十六进制实体，防止 `&amp;lt;` 二次反转义；
   - `PB_FIELD_LIMITS` & `clampText()`：统一 PocketBase 文本列长度上限（`title: 200`、`subtitle: 240`、`url: 2048`、`iconValue: 260_000` 等），以及 `ACCENT_COLOR_PALETTE`、`GROUP_ACCENT_PALETTE`、`PROJECT_ENV_TONES`。
-- **`encoding.ts`**：纯 ES2022 查表法 `bytesToBase64` / `base64ToBytes` / `bytesToBase64Url` / `base64UrlToBytes` 与 `parseBase64DataUrl`（零 `atob`/`btoa`/`Buffer` 依赖，消除逐字节字符串拼接开销）。
+- **`encoding.ts`**：纯 ES2022 查表法 `bytesToBase64` / `base64ToBytes` / `bytesToBase64Url` / `base64UrlToBytes`、`parseBase64DataUrl`、`dataUrlToBlob`（同时兼容 `;base64` 与百分号编码/UTF-8 `data:image/svg+xml,...`，强制校验 `<svg` 根节点与 `<= 256KB` 上限）及 `mimeToIconFilename`（精确映射 `svg`/`webp`/`png`/`ico`/`jpg`/`gif`/`avif`，避免 `nosniff` 下扩展名失配裂图）。
 - **`net.ts`**：纯 ES2022 `parseHttpUrl`、IPv4 混淆表示解析（十进制整数/十六进制/八进制/短写）+ Tailscale `100.64.0.0/10` 等私网段阻断、基于 RFC 4291 `2000::/3` Global Unicast 的 8×16-bit IPv6 完整展开校验（覆盖 `::1`、`::ffff:*`、`fd0::1`、`fe8::1`、`fc00::/7`、`fe80::/10`、`2001:db8::/32`、`2002::/16` 6to4）、`validateSafePublicUrl`、`isPrivateOrIntranetUrl` 与拒绝非 HTTP 伪协议的 `resolveRelativeHttpUrl`。
 - **`html-meta.ts`**：统一 `<head>` 提前截断（`</head>` 即停）、属性顺序无关的 `<title>` / `og:title` 提取与高分 Favicon 候选排序器 `extractHtmlMeta`（SVG > `apple-touch-icon` > 高分 WebP/PNG > `.ico`）。
 
@@ -116,7 +117,7 @@ flowchart LR
 1. **离线 Outbox 队列与 300ms 防抖冲洗**：
    - 本地任何增删改均立即更新 UI 状态并写入 IndexedDB `outbox`；
    - 联网状态下经 300ms 防抖批量调用 `flushOutbox()`；
-   - 对每条记录使用 `upsertPbRecord()`：合法 15 位 ID 先尝试 `update(id, form)`，遇到 `404` 时携带同 `id` 执行 `create(form)`；通过 `PB_FIELD_LIMITS` 对标题/副标题/URL 做长度夹紧防止超长页面标题触发 HTTP 400 卡死队列；内联 WebP `data:` 图像自动转为 `FormData` 文件字段上传；
+   - 对每条记录使用 `upsertPbRecord()`：合法 15 位 ID 先尝试 `update(id, form)`，遇到 `404` 时携带同 `id` 执行 `create(form)`；通过 `PB_FIELD_LIMITS` 对标题/副标题/URL 做长度夹紧防止超长页面标题触发 HTTP 400 卡死队列；内联 `data:` 图像自动转为 `FormData` 文件字段并按 `mimeToIconFilename(blob.type)` 赋予真实后缀上传（若为超长/损坏未转文件 `data:` URI 则安全回退 `letter` 首字徽章，绝不拦腰截断）；`user_settings` 并发冲突时通过 `mergeAppearanceOnConflict` 字段级合并并在增量拉取与 SSE 归并后执行 `sanitizeAppearanceReferences` 清洗孤儿引用；
    - `deleted_at_ms` 未删除时统一写 `0`（绝不传 `null`），软删除写当前毫秒时间戳；首次登录全量拉取时统一走 `mergeRecordsLWW` 并自动为离线新建且远端尚不存在的本地卡片补齐 Outbox 推送，同时正确传播最后一张自定义壁纸的删除状态。
 2. **增量拉取（Incremental Pull）**：
    - 读取 `meta.lastSyncAtMs`，以 `filter: "updated_at_ms > ${lastSyncAt}"` 拉取远端增量（首次全量），调用 `@ktab/shared` 的 `mergeRecordsLWW` 与本地状态合并，并用 `compactTombstones` 定期清理过期墓碑。
@@ -149,4 +150,4 @@ flowchart TD
   - 位图站点图标统一压缩为 Retina 高清 WebP，最大边长 **`<= 256px`**（quality `0.92`，使用 `Math.min(1, 256 / maxDim)` 绝不放大低分原图）；
   - 用户上传自定义壁纸压缩为全尺寸 WebP（`<= 1920px`）+ 列表缩略图（`480px`）；
   - 同步给扩展用于 0ms 防白屏的极小模糊预览图压缩至 `64px` WebP。
-- **扩展端双速抓图与直传**：Chrome 扩展在「快捷收藏」已开标签页列表走零网络快速预览，在保存书签、右键「收藏到 ktab」和 Popup 场景下自动对 `<128px` 标签栏小图执行同源高清升级并输出 `<= 256px` WebP（或无损 SVG）直传 PocketBase（详见 [`04-extension-and-bridge.md`](./04-extension-and-bridge.md)）。
+- **扩展端双速抓图与直传**：Chrome 扩展在「快捷收藏」已开标签页列表走零网络快速预览，在保存 Link、右键「收藏到 ktab」和 Popup 场景下自动对 `<128px` 标签栏小图执行同源高清升级（`3400ms` 总探测预算）并输出 `<= 256px` WebP（或 `<= 256KB` 无损 SVG）直传 PocketBase（详见 [`04-extension-and-bridge.md`](./04-extension-and-bridge.md)）。L3 云端兜底仅采纳服务端已校验魔数的非空 `iconDataUrl`（无真实图标时直接回退 L4 首字徽章），且 [`BookmarkIcon.tsx`](../packages/web/src/components/BookmarkIcon.tsx) 内置 `onError` 自动回退首字徽章杜绝裂图。

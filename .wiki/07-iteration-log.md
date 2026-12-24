@@ -11,6 +11,26 @@
 
 ---
 
+## v1.3.1 — 跨分支深度融合加固：自由网格/Agent API 全链路孤儿清洗、Passkey COSE 真实密码学验签、无损 SVG 跨端同步与拖拽零 Diff 性能优化（2026-12-24）
+
+- **迭代目标**：对 `main`（《丝之歌》平铺文件夹与自由坐标网格）与 `feat/agent-api`（Agent 令牌编排接口与全链路高清图标管线）合并后的全仓代码开展跨模块深度体检与加固，彻底打通双边数据结构兼容性，补齐 Goja 纯 `BigInt` WebAuthn 公钥真实验签与防 DNS Rebinding 安全防线，根治无损 SVG 跨端同步裂图并进一步压降自由网格拖拽期的 React VDOM 开销。
+- **核心变更**：
+  - `[web/grid & perf]` 更新 [`App.tsx`](../packages/web/src/App.tsx)、[`freeGrid.ts`](../packages/web/src/utils/freeGrid.ts)、[`SilkFolderFrame.tsx`](../packages/web/src/components/SilkFolderFrame.tsx)、[`AppearanceTab.tsx`](../packages/web/src/components/settings/AppearanceTab.tsx)、[`useWorkspaceActions.ts`](../packages/web/src/hooks/useWorkspaceActions.ts)、[`useBookmarkActions.ts`](../packages/web/src/hooks/actions/useBookmarkActions.ts)、[`useFolderActions.ts`](../packages/web/src/hooks/actions/useFolderActions.ts)、[`useGroupWallpaperActions.ts`](../packages/web/src/hooks/actions/useGroupWallpaperActions.ts)、[`useBackupActions.ts`](../packages/web/src/hooks/actions/useBackupActions.ts)、[`passkeyPopupBridge.ts`](../packages/web/src/auth/passkeyPopupBridge.ts)、[`PasskeyPopupWindow.tsx`](../packages/web/src/components/auth/PasskeyPopupWindow.tsx) 与 [`index.css`](../packages/web/src/index.css)：
+    - 修复 `AppearanceTab` 材质滑块「恢复默认」全量覆盖 `DEFAULT_APPEARANCE` 误清空文件夹/自由坐标/Dock 的问题；在删改 Link、跨组移动、删分组、解散文件夹与 JSON 备份导入全链路清洗并重映射 `appearance.folders`、`gridPositions` 与 `dockBookmarkIds`；支持点击文件夹空槽新建 Link 后自动归入该文件夹；
+    - `freeGrid.ts` 新增 `priorityAnchorId` 锁定正在缩放的文件夹锚点并顺延冲突邻居、支持无桌面源坐标项从文件夹拖出顺延落位与动态安全行上限；抽离 `FreeGridGuideLayer` `React.memo` 零 `freeDropTarget` 依赖背景层、拆分 `baseFolderItemsMap` 与 `dragPreview` 双层 `useMemo`、4 个 Action 子 Hook 返回值全量 `useMemo` 化，`.silksong-surface` 改为按需挂载 `will-change: transform`，并统一全站残留 `Link / 分组 / 文件夹` 术语与多层 `Escape` 冒泡隔离。
+  - `[shared/sync/icons/extension/cf-worker]` 更新 [`encoding.ts`](../packages/shared/src/encoding.ts)、[`sync-merge.ts`](../packages/shared/src/sync-merge.ts)、[`url.ts`](../packages/shared/src/url.ts)、[`bridge.ts`](../packages/shared/src/bridge.ts)、[`syncEngine.ts`](../packages/web/src/sync/syncEngine.ts)、[`iconResolver.ts`](../packages/web/src/icons/iconResolver.ts)、[`BookmarkIcon.tsx`](../packages/web/src/components/BookmarkIcon.tsx)、[`image.ts`](../packages/extension/src/image.ts)、[`pocketbase.ts`](../packages/extension/src/pocketbase.ts)、[`popup.ts`](../packages/extension/src/popup/popup.ts)、[`popup.html`](../packages/extension/public/popup.html)、[`messages.ts`](../packages/extension/src/messages.ts) 与 [`cf-worker/src/index.ts`](../packages/cf-worker/src/index.ts)：
+    - 新增兼容非 `;base64` SVG（`<= 256KB`）的 `dataUrlToBlob` 与 `mimeToIconFilename`，根治无损 SVG 上传为 `.webp` 触发 `nosniff` 跨端裂图；`BookmarkIcon` 增加 `onError` 自动回退首字徽章，L3 无真实图标时直接回退 L4；
+    - 新增 `mergeAppearanceOnConflict` 与 `sanitizeAppearanceReferences` 实现 `user_settings` 并发冲突下文件夹/自由坐标字段级 LWW 合并与孤儿清理；在 `@ktab/shared` 统一 `inferEnvTone`；扩展 `image.ts` 升级 `ReadableStream` 流式限流、`3400ms` 探测截止预算与 Popup `1500ms` `Promise.race` 防秒点丢图。
+  - `[server/security & agent-compat]` 更新 [`ktab_agent.js`](../packages/server/pb_hooks/ktab_agent.js)、[`ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js)、[`ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js)、[`ktab_meta.js`](../packages/server/pb_hooks/ktab_meta.js)、[`ktab_webdav.js`](../packages/server/pb_hooks/ktab_webdav.js) 与 [`main.pb.js`](../packages/server/pb_hooks/main.pb.js)：
+    - `ktab_agent.js` 落盘自动清洗 `appearance.folders` 与 `gridPositions`、校验底部 Dock `<= 16` 项上限、`GET /api/ktab/agent/workspace` 暴露只读 `folders` 与 `bookmark.folderId`，并优化 Lucky 回环反代下的限流分桶；
+    - 基于 Goja 纯 `BigInt` 实现标准 COSE 公钥（ES256 P-256 `alg: -7` 与 RS256 `alg: -257`）真实密码学验签与首个 CBOR 值精确切片，移除公开登录 `options` 中的内部 `userId`；新增 `$apis.bodyLimit`（`64KB` / `2MB`）、`ktab_meta.js` `1024B` SVG 嗅探 + `curl --proto` + 容器 `getent ahosts` 防 DNS Rebinding 及 `ktab_webdav.js` 备份互斥锁。
+  - `[test]` 更新 [`packages/shared/src/*.test.ts`](../packages/shared/src/)、[`packages/server/tests/*.test.mjs`](../packages/server/tests/)、[`web-optimizations.test.ts`](../packages/web/tests/web-optimizations.test.ts) 与 [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **99/99** 通过：`shared` 44 + `server` 31 + `web` 24）、`pnpm run build`（`shared` / `extension` / `web` 全包 0 错误 0 警告）、`@ktab/cf-worker` `tsc --noEmit` 0 错误、全部服务端 Hooks/迁移/脚本通过 `node --check`。
+- **关联文档更新**：[`01-architecture-and-sync.md`](./01-architecture-and-sync.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`04-extension-and-bridge.md`](./04-extension-and-bridge.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-41`、`PIT-42`、`PIT-43`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.3.0 — 本地 AI Agent 访问令牌与声明式编排接口、`ktab-agent` Skill 及全链路高清图标抓取修复（2026-12-24）
 
 - **迭代目标**：① 在不引入独立 CLI 的前提下，为 `ktab` 新增面向本地 AI Agent 的一次性访问令牌管理（设置 → 账号与安全，顶部账号信息卡固定不随列表滚动）、纯 Token 鉴权的 `GET /api/ktab/agent/workspace` 与多层防数据损毁 `POST /api/ktab/agent/apply` 声明式幂等接口，以及配套纯 `curl` 调用的 `ktab-agent` `SKILL.md`；② 根治「快捷收藏」已开标签页列表漏抓 `linux.do`（Discourse `data:image`）与 HTTP 内网 SPA 图标的问题，并将全链路图标抓取升级为 `SVG` / `180×180` `apple-touch-icon` / `512×512` `manifest.webmanifest` 高清原图择优 + `<= 256px` Retina WebP 输出，彻底消除磁贴与底部 Dock 图标模糊。

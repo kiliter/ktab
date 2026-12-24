@@ -1,8 +1,33 @@
 // ktab SQLite -> WebDAV 备份与下载管理（仅系统管理员 role === "admin" 可访问）
 "use strict";
 
+const WEBDAV_BACKUP_LOCK_KEY = "ktab_webdav_backup_lock";
+const WEBDAV_BACKUP_LOCK_TTL_MS = 10 * 60 * 1000; // 10 分钟死锁自愈保护
+
 function resolveLib(ctx) {
   return (ctx && ctx.lib) || require(__hooks + "/ktab_lib.js");
+}
+
+function acquireWebdavBackupLock(app) {
+  if (!app || typeof app.store !== "function") return true;
+  const store = app.store();
+  if (!store) return true;
+  const now = Date.now();
+  const existing = Number(store.get(WEBDAV_BACKUP_LOCK_KEY) || 0);
+  if (existing > 0 && now - existing < WEBDAV_BACKUP_LOCK_TTL_MS) {
+    return false;
+  }
+  store.set(WEBDAV_BACKUP_LOCK_KEY, String(now));
+  return true;
+}
+
+function releaseWebdavBackupLock(app) {
+  try {
+    if (app && typeof app.store === "function") {
+      const store = app.store();
+      if (store) store.remove(WEBDAV_BACKUP_LOCK_KEY);
+    }
+  } catch (_) {}
 }
 
 function requireAdmin(e, ctx) {
@@ -512,9 +537,17 @@ function handleTestWebdav(e, ctx) {
 function handleRunWebdavBackup(e, ctx) {
   if (!requireAdmin(e, ctx)) return;
   const { app, os, RecordCtor } = ctx;
-  const rec = getOrCreateConfigRecord(app, RecordCtor);
+  if (!acquireWebdavBackupLock(app)) {
+    return resolveLib(ctx).jsonError(
+      e,
+      409,
+      "已有 SQLite 备份任务正在执行中，请稍候再试",
+      { ok: false }
+    );
+  }
 
   try {
+    const rec = getOrCreateConfigRecord(app, RecordCtor);
     const result = executeWebdavBackup(app, os, rec, resolveGoContext(e, app), ctx);
     return e.json(result.ok ? 200 : 502, result);
   } catch (err) {
@@ -522,6 +555,8 @@ function handleRunWebdavBackup(e, ctx) {
       ok: false,
       message: err && err.message ? String(err.message) : "执行 SQLite WebDAV 备份失败",
     });
+  } finally {
+    releaseWebdavBackupLock(app);
   }
 }
 
@@ -532,12 +567,19 @@ function handleRunWebdavBackup(e, ctx) {
 function handleDownloadSqliteBackup(e, ctx) {
   if (!requireAdmin(e, ctx)) return;
   const { app, os, RecordCtor } = ctx;
-  const rec = getOrCreateConfigRecord(app, RecordCtor);
-  const keepLocalCount = rec ? Math.max(1, Number(rec.getInt("keep_local_count") || 5)) : 5;
-  const fileName = "ktab-sqlite-" + formatBackupTimestamp(new Date()) + ".zip";
-  const backupsDir = app.dataDir() + "/backups";
+  if (!acquireWebdavBackupLock(app)) {
+    return resolveLib(ctx).jsonError(
+      e,
+      409,
+      "已有 SQLite 备份任务正在执行中，请稍候再试"
+    );
+  }
 
   try {
+    const rec = getOrCreateConfigRecord(app, RecordCtor);
+    const keepLocalCount = rec ? Math.max(1, Number(rec.getInt("keep_local_count") || 5)) : 5;
+    const fileName = "ktab-sqlite-" + formatBackupTimestamp(new Date()) + ".zip";
+    const backupsDir = app.dataDir() + "/backups";
     const backupCtx = resolveGoContext(e, app);
     if (!backupCtx) {
       throw new Error("无法获取 PocketBase 运行上下文");
@@ -554,6 +596,8 @@ function handleDownloadSqliteBackup(e, ctx) {
     return e.json(500, {
       message: err && err.message ? String(err.message) : "生成 SQLite 备份下载失败",
     });
+  } finally {
+    releaseWebdavBackupLock(app);
   }
 }
 
@@ -573,7 +617,12 @@ function runScheduledWebdavBackup(ctx) {
     const dueMs = intervalHours * 3600 * 1000;
     if (Date.now() - lastMs < dueMs) return;
 
-    executeWebdavBackup(app, os, rec, resolveGoContext(null, app), ctx);
+    if (!acquireWebdavBackupLock(app)) return;
+    try {
+      executeWebdavBackup(app, os, rec, resolveGoContext(null, app), ctx);
+    } finally {
+      releaseWebdavBackupLock(app);
+    }
   } catch (_) {
     // Never crash PocketBase cron loop
   }

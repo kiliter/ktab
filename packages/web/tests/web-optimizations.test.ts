@@ -21,6 +21,7 @@ import {
 } from '../src/auth/passkeyPopupBridge.ts';
 import {
   computeFreeGridDropUpdate,
+  findFirstFreeSlot,
   resolveFreeGridLayout,
 } from '../src/utils/freeGrid.ts';
 
@@ -331,6 +332,47 @@ test('freeGrid preserves arbitrary sparse heart-shaped layouts, swaps single til
   assert.ok(folderMove);
   assert.deepEqual(folderMove['folder-1'], { col: 1, row: 0 });
   assert.ok(folderMove.a && (folderMove.a.col < 1 || folderMove.a.col >= 5 || folderMove.a.row >= 2));
+
+  // priorityAnchorId keeps a resizing folder pinned at its anchor instead of being evicted by earlier neighbors
+  const resizeItems = [
+    { id: 'left-neighbor', w: 1, h: 1 },
+    { id: 'right-neighbor', w: 1, h: 1 },
+    { id: 'folder-resize', w: 4, h: 2 },
+  ];
+  const resizeSaved = {
+    'left-neighbor': { col: 1, row: 0 },
+    'right-neighbor': { col: 3, row: 0 },
+    'folder-resize': { col: 2, row: 0 },
+  };
+  const anchoredLayout = resolveFreeGridLayout(resizeItems, resizeSaved, 14, 'folder-resize');
+  assert.deepEqual(anchoredLayout.placements.get('folder-resize'), {
+    id: 'folder-resize',
+    col: 2,
+    row: 0,
+    w: 4,
+    h: 2,
+  });
+  const shiftedRight = anchoredLayout.placements.get('right-neighbor');
+  assert.ok(shiftedRight && (shiftedRight.col >= 6 || shiftedRight.row >= 2 || shiftedRight.col < 2));
+
+  // Dragging a Link out of a folder (not yet in desktop placements) onto an occupied 1x1 cell shifts the occupant
+  const dragOutDrop = computeFreeGridDropUpdate({
+    placements: layout.placements,
+    movingId: 'from-folder-bm',
+    movingW: 1,
+    movingH: 1,
+    targetCol: 2,
+    targetRow: 0,
+    maxCols: 14,
+  });
+  assert.ok(dragOutDrop);
+  assert.deepEqual(dragOutDrop['from-folder-bm'], { col: 2, row: 0 });
+  assert.ok(dragOutDrop.a && (dragOutDrop.a.col !== 2 || dragOutDrop.a.row !== 0));
+
+  // Dynamic row limit in findFirstFreeSlot scales cleanly past 200 rows without hard-clamping collisions
+  const deepOccupied = new Set<string>(['0,210', '1,210']);
+  const deepSlot = findFirstFreeSlot(deepOccupied, 1, 1, 4, 210);
+  assert.deepEqual(deepSlot, { col: 2, row: 210 });
 });
 
 test('Extension L2 favicon helpers decode Discourse data:image URIs, sniff intranet .ico magic bytes, reject HTML WAF pages, and filter sentinel globe bytes', async () => {

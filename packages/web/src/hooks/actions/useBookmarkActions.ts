@@ -1,11 +1,13 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
 import { generatePbId, midpointOrder } from '@ktab/shared';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
 import type { LocalWorkspaceSnapshot } from '../../db/localDb';
 import type { RemoteMergedState } from '../../sync/syncEngine';
 import type {
+  AppearanceConfig,
   BookmarkItem,
+  CustomSearchEngine,
   OutboxCollection,
   OutboxOp,
   OutboxPayloadMap,
@@ -16,6 +18,8 @@ import { copyTextToClipboard } from '../../utils/browserIo';
 interface BookmarkActionParams {
   latestSnapshotRef: React.MutableRefObject<LocalWorkspaceSnapshot>;
   setBookmarks: React.Dispatch<React.SetStateAction<BookmarkItem[]>>;
+  setAppearance: React.Dispatch<React.SetStateAction<AppearanceConfig>>;
+  setSettingsUpdatedAtMs: React.Dispatch<React.SetStateAction<number>>;
   setActiveGroupId: React.Dispatch<React.SetStateAction<string>>;
   setConfirmDialog: React.Dispatch<React.SetStateAction<ConfirmDialogState | null>>;
   setModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -34,6 +38,8 @@ interface BookmarkActionParams {
 export function useBookmarkActions({
   latestSnapshotRef,
   setBookmarks,
+  setAppearance,
+  setSettingsUpdatedAtMs,
   setActiveGroupId,
   setConfirmDialog,
   setModalOpen,
@@ -42,6 +48,81 @@ export function useBookmarkActions({
   pushSyncEvent,
   pushNotice,
 }: BookmarkActionParams) {
+  /**
+   * 清理指定 Link 在 appearance 中的文件夹归属、扁平自由网格坐标与（仅删除时）底部 Dock 固定项，
+   * 防止跨组移动或删除后残留幽灵引用与脏坐标。
+   */
+  const cleanupBookmarkAppearanceRefs = useCallback(
+    (
+      bookmarkId: string,
+      options: { removeDock: boolean; now: number }
+    ): RemoteMergedState | null => {
+      const { appearance, engines } = latestSnapshotRef.current;
+      const { removeDock, now } = options;
+      let changed = false;
+
+      let nextFolders = appearance.folders;
+      if (nextFolders && nextFolders.some((f) => f.bookmarkIds.includes(bookmarkId))) {
+        nextFolders = nextFolders.map((f) =>
+          f.bookmarkIds.includes(bookmarkId)
+            ? {
+                ...f,
+                bookmarkIds: f.bookmarkIds.filter((id) => id !== bookmarkId),
+                updatedAtMs: now,
+              }
+            : f
+        );
+        changed = true;
+      }
+
+      let nextGridPositions = appearance.gridPositions;
+      if (nextGridPositions && bookmarkId in nextGridPositions) {
+        const cloned = { ...nextGridPositions };
+        delete cloned[bookmarkId];
+        nextGridPositions = cloned;
+        changed = true;
+      }
+
+      let nextDockIds = appearance.dockBookmarkIds;
+      if (removeDock && nextDockIds && nextDockIds.includes(bookmarkId)) {
+        nextDockIds = nextDockIds.filter((id) => id !== bookmarkId);
+        changed = true;
+      }
+
+      if (!changed) return null;
+
+      const nextAppearance: AppearanceConfig = {
+        ...appearance,
+        ...(nextFolders !== appearance.folders ? { folders: nextFolders } : {}),
+        ...(nextGridPositions !== appearance.gridPositions
+          ? { gridPositions: nextGridPositions }
+          : {}),
+        ...(nextDockIds !== appearance.dockBookmarkIds ? { dockBookmarkIds: nextDockIds } : {}),
+      };
+
+      setAppearance(nextAppearance);
+      setSettingsUpdatedAtMs(now);
+      latestSnapshotRef.current = {
+        ...latestSnapshotRef.current,
+        appearance: nextAppearance,
+        settingsUpdatedAtMs: now,
+      };
+      enqueueMutation(
+        'user_settings',
+        'singleton',
+        'upsert',
+        { appearance: nextAppearance, engines: engines as CustomSearchEngine[] },
+        now
+      );
+      return {
+        appearance: nextAppearance,
+        engines,
+        settingsUpdatedAtMs: now,
+      };
+    },
+    [latestSnapshotRef, setAppearance, setSettingsUpdatedAtMs, enqueueMutation]
+  );
+
   const handleCopyUrl = useCallback(
     (url: string) => {
       copyTextToClipboard(url);
@@ -76,6 +157,7 @@ export function useBookmarkActions({
       });
 
       setBookmarks(updated);
+      latestSnapshotRef.current = { ...latestSnapshotRef.current, bookmarks: updated };
       if (movedItem) {
         enqueueMutation('bookmarks', movedItem.id, 'upsert', movedItem, now);
       }
@@ -97,6 +179,7 @@ export function useBookmarkActions({
       });
       if (!movedItem) return;
       setBookmarks(updated);
+      latestSnapshotRef.current = { ...latestSnapshotRef.current, bookmarks: updated };
       enqueueMutation('bookmarks', movedItem.id, 'upsert', movedItem, now);
       broadcastState({ bookmarks: updated });
       pushSyncEvent('拖拽排序已更新（分数索引单条同步）', 'local');
@@ -108,28 +191,41 @@ export function useBookmarkActions({
     (item: BookmarkItem) => {
       const { bookmarks } = latestSnapshotRef.current;
       const now = Date.now();
-      let exists = false;
+      let existingItem: BookmarkItem | undefined;
       let tailOrder: number | undefined;
 
       for (const b of bookmarks) {
-        if (b.id === item.id) exists = true;
+        if (b.id === item.id) existingItem = b;
         if (b.groupId === item.groupId) tailOrder = b.sortOrder;
       }
 
+      const groupChanged = Boolean(existingItem && existingItem.groupId !== item.groupId);
       const stamped: BookmarkItem = {
         ...item,
-        sortOrder: item.sortOrder ?? midpointOrder(tailOrder, undefined),
+        sortOrder: groupChanged
+          ? midpointOrder(tailOrder, undefined)
+          : (item.sortOrder ?? midpointOrder(tailOrder, undefined)),
         updatedAtMs: now,
       };
 
-      const nextList = exists
+      const nextList = existingItem
         ? bookmarks.map((b) => (b.id === stamped.id ? stamped : b))
         : [...bookmarks, stamped];
 
       setBookmarks(nextList);
       setActiveGroupId(stamped.groupId);
+      latestSnapshotRef.current = {
+        ...latestSnapshotRef.current,
+        bookmarks: nextList,
+        activeGroupId: stamped.groupId,
+      };
       enqueueMutation('bookmarks', stamped.id, 'upsert', stamped, now);
-      broadcastState({ bookmarks: nextList });
+
+      const settingsPatch = groupChanged
+        ? cleanupBookmarkAppearanceRefs(stamped.id, { removeDock: false, now })
+        : null;
+
+      broadcastState({ bookmarks: nextList, ...(settingsPatch ?? {}) });
       pushSyncEvent(`已同步「${stamped.title}」至本地与云端队列`, 'sse');
     },
     [
@@ -137,6 +233,7 @@ export function useBookmarkActions({
       setBookmarks,
       setActiveGroupId,
       enqueueMutation,
+      cleanupBookmarkAppearanceRefs,
       broadcastState,
       pushSyncEvent,
     ]
@@ -186,6 +283,11 @@ export function useBookmarkActions({
 
       setBookmarks(nextList);
       setActiveGroupId(lastGroupId);
+      latestSnapshotRef.current = {
+        ...latestSnapshotRef.current,
+        bookmarks: nextList,
+        activeGroupId: lastGroupId,
+      };
       broadcastState({ bookmarks: nextList });
     },
     [latestSnapshotRef, setBookmarks, setActiveGroupId, enqueueMutation, broadcastState]
@@ -213,6 +315,7 @@ export function useBookmarkActions({
       };
       const nextList = [...bookmarks, copy];
       setBookmarks(nextList);
+      latestSnapshotRef.current = { ...latestSnapshotRef.current, bookmarks: nextList };
       enqueueMutation('bookmarks', copy.id, 'upsert', copy, now);
       broadcastState({ bookmarks: nextList });
       pushSyncEvent(`已创建副本「${copy.title}」`, 'local');
@@ -224,25 +327,48 @@ export function useBookmarkActions({
   const handleMoveToGroup = useCallback(
     (itemId: string, targetGroupId: string) => {
       const { groups, bookmarks } = latestSnapshotRef.current;
+      const existing = bookmarks.find((b) => b.id === itemId);
+      if (!existing || existing.groupId === targetGroupId) return;
+
       const targetGroup = groups.find((g) => g.id === targetGroupId);
+      let tailOrder: number | undefined;
+      for (const b of bookmarks) {
+        if (b.groupId === targetGroupId) tailOrder = b.sortOrder;
+      }
+
       const now = Date.now();
       let moved: BookmarkItem | undefined;
       const nextList = bookmarks.map((b) => {
         if (b.id !== itemId) return b;
-        moved = { ...b, groupId: targetGroupId, updatedAtMs: now };
+        moved = {
+          ...b,
+          groupId: targetGroupId,
+          sortOrder: midpointOrder(tailOrder, undefined),
+          updatedAtMs: now,
+        };
         return moved;
       });
       setBookmarks(nextList);
+      latestSnapshotRef.current = { ...latestSnapshotRef.current, bookmarks: nextList };
       if (moved) {
         enqueueMutation('bookmarks', moved.id, 'upsert', moved, now);
       }
-      broadcastState({ bookmarks: nextList });
+      const settingsPatch = cleanupBookmarkAppearanceRefs(itemId, { removeDock: false, now });
+      broadcastState({ bookmarks: nextList, ...(settingsPatch ?? {}) });
       if (targetGroup) {
         pushSyncEvent(`已移动 Link 至「${targetGroup.name}」`, 'sse');
         pushNotice(`已移动到「${targetGroup.name}」`);
       }
     },
-    [latestSnapshotRef, setBookmarks, enqueueMutation, broadcastState, pushSyncEvent, pushNotice]
+    [
+      latestSnapshotRef,
+      setBookmarks,
+      enqueueMutation,
+      cleanupBookmarkAppearanceRefs,
+      broadcastState,
+      pushSyncEvent,
+      pushNotice,
+    ]
   );
 
   const handleDeleteBookmark = useCallback(
@@ -252,6 +378,8 @@ export function useBookmarkActions({
       const now = Date.now();
       const nextList = bookmarks.filter((b) => b.id !== id);
       setBookmarks(nextList);
+      latestSnapshotRef.current = { ...latestSnapshotRef.current, bookmarks: nextList };
+      const settingsPatch = cleanupBookmarkAppearanceRefs(id, { removeDock: true, now });
       if (target) {
         enqueueMutation(
           'bookmarks',
@@ -260,12 +388,22 @@ export function useBookmarkActions({
           { ...target, updatedAtMs: now, deletedAtMs: now },
           now
         );
-        broadcastState({ bookmarks: nextList });
+        broadcastState({ bookmarks: nextList, ...(settingsPatch ?? {}) });
         pushSyncEvent(`已删除「${target.title}」（写入 Tombstone）`, 'sse');
         pushNotice(`已删除「${target.title}」`);
+      } else if (settingsPatch) {
+        broadcastState({ bookmarks: nextList, ...settingsPatch });
       }
     },
-    [latestSnapshotRef, setBookmarks, enqueueMutation, broadcastState, pushSyncEvent, pushNotice]
+    [
+      latestSnapshotRef,
+      setBookmarks,
+      enqueueMutation,
+      cleanupBookmarkAppearanceRefs,
+      broadcastState,
+      pushSyncEvent,
+      pushNotice,
+    ]
   );
 
   const requestDeleteBookmark = useCallback(
@@ -289,14 +427,26 @@ export function useBookmarkActions({
     [latestSnapshotRef, setConfirmDialog, handleDeleteBookmark, setModalOpen]
   );
 
-  return {
-    handleCopyUrl,
-    handleReorderBookmarks,
-    handleSetBookmarkSortOrder,
-    handleSaveBookmark,
-    handleSaveBookmarksBatch,
-    handleDuplicateBookmark,
-    handleMoveToGroup,
-    requestDeleteBookmark,
-  };
+  return useMemo(
+    () => ({
+      handleCopyUrl,
+      handleReorderBookmarks,
+      handleSetBookmarkSortOrder,
+      handleSaveBookmark,
+      handleSaveBookmarksBatch,
+      handleDuplicateBookmark,
+      handleMoveToGroup,
+      requestDeleteBookmark,
+    }),
+    [
+      handleCopyUrl,
+      handleReorderBookmarks,
+      handleSetBookmarkSortOrder,
+      handleSaveBookmark,
+      handleSaveBookmarksBatch,
+      handleDuplicateBookmark,
+      handleMoveToGroup,
+      requestDeleteBookmark,
+    ]
+  );
 }

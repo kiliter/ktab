@@ -18,7 +18,7 @@ describe('bridge protocol helpers', () => {
         serverUrl: 'https://tab.example.com',
         token: 'jwt-token',
         userId: 'usr000000000001',
-        groups: [{ id: 'grp000000000001', name: '常用', accent: '#f59e0b' }],
+        groups: [{ id: 'grp000000000001', name: '常用', accent: '#f59e0b', sortOrder: 1000 }],
       },
     });
 
@@ -75,6 +75,16 @@ describe('bridge protocol helpers', () => {
     expect(isKtabBridgeMessage(null)).toBe(false);
     expect(isKtabBridgeMessage({ type: 'UNKNOWN_EVENT' })).toBe(false);
     expect(isKtabBridgeMessage({ channel: 'other', type: 'KTAB_READY' })).toBe(false);
+
+    // Payload object validation guards
+    expect(isKtabBridgeMessage({ type: 'KTAB_READY', payload: { readyAtMs: 1 } })).toBe(true);
+    expect(isKtabBridgeMessage({ type: 'KTAB_READY', payload: null })).toBe(false);
+    expect(isKtabBridgeMessage({ type: 'KTAB_READY', payload: 'bad' })).toBe(false);
+    expect(isKtabBridgeMessage({ type: 'KTAB_READY', payload: [] })).toBe(false);
+    expect(isKtabBridgeMessage({ type: 'KTAB_AUTH_SYNC' })).toBe(false);
+    expect(isKtabBridgeMessage({ type: 'KTAB_THEME_SYNC', payload: null })).toBe(false);
+    expect(isKtabBridgeMessage({ type: 'KTAB_OPEN_URL', payload: 'https://a.com' })).toBe(false);
+    expect(isKtabBridgeMessage({ type: 'KTAB_LIST_TABS_RES', payload: [] })).toBe(false);
   });
 
   it('normalizes and validates origins strictly without DOM APIs', () => {

@@ -5,9 +5,14 @@ import {
   PB_FIELD_LIMITS,
   clampText,
   compactTombstones,
+  dataUrlToBlob,
+  deriveDeterministicBadge,
   filterActiveRecords,
   isValidPbId,
+  mergeAppearanceOnConflict,
   mergeRecordsLWW,
+  mimeToIconFilename,
+  sanitizeAppearanceReferences,
   type AppearanceConfig,
   type BookmarkRecord,
   type CustomSearchEngine,
@@ -24,7 +29,6 @@ import {
   removeOutboxItems,
   setMeta,
 } from '../db/localDb';
-import { dataUrlToBlob } from '../icons/iconResolver';
 import type {
   BookmarkItem,
   GroupItem,
@@ -379,9 +383,40 @@ export class KtabSyncEngine {
       if (existingList.items[0]) {
         const remoteRec = existingList.items[0];
         await setMeta(USER_SETTINGS_ID_META_KEY, remoteRec.id);
-        // LWW guard: never overwrite newer server user_settings (e.g. dockBookmarkIds updated via Agent API) with stale offline outbox item!
         const remoteTs = Number(remoteRec.updated_at_ms ?? 0);
         if (remoteTs > item.updatedAtMs) {
+          // 远端 user_settings 较新（如 Agent API 刚修改了 Dock），对本地未同步的 folders 与 gridPositions 执行字段级 LWW 合并
+          if (remoteRec.appearance && typeof remoteRec.appearance === 'object') {
+            const lastSyncAt = (await getMeta<number>(LAST_SYNC_META_KEY)) ?? 0;
+            const remoteApp = remoteRec.appearance as AppearanceConfig;
+            const { appearance: mergedApp, hasLocalAdditions } = mergeAppearanceOnConflict(
+              payload.appearance,
+              item.updatedAtMs,
+              remoteApp,
+              lastSyncAt
+            );
+            if (hasLocalAdditions) {
+              const mergedTs = Math.max(Date.now(), remoteTs + 1);
+              const remoteEngines = Array.isArray(remoteRec.engines)
+                ? (remoteRec.engines as CustomSearchEngine[])
+                : payload.engines;
+              await this.pb.collection(PB_COLLECTIONS.userSettings).update(remoteRec.id, {
+                user: userId,
+                appearance: mergedApp,
+                engines: remoteEngines,
+                schema_version: 2,
+                updated_at_ms: mergedTs,
+              });
+              this.callbacks.onRemoteStateMerged(
+                {
+                  appearance: mergedApp,
+                  engines: remoteEngines,
+                  settingsUpdatedAtMs: mergedTs,
+                },
+                'pull'
+              );
+            }
+          }
           return;
         }
         await this.pb.collection(PB_COLLECTIONS.userSettings).update(remoteRec.id, body);
@@ -422,6 +457,9 @@ export class KtabSyncEngine {
     if (item.collection === PB_COLLECTIONS.bookmarks) {
       const b = item.payload as OutboxPayloadMap['bookmarks'];
       const form = new FormData();
+      const rawIconValue = (b.iconValue || '').trim();
+      const isDataUri = rawIconValue.startsWith('data:');
+
       form.set('user', userId);
       form.set('group_id', b.groupId || '');
       form.set('title', clampText(b.title || '未命名 Link', PB_FIELD_LIMITS.title));
@@ -438,16 +476,25 @@ export class KtabSyncEngine {
         String(item.op === 'delete' ? item.updatedAtMs : b.deletedAtMs ?? 0)
       );
 
-      if (b.iconType === 'uploaded' && b.iconValue.startsWith('data:')) {
-        const blob = dataUrlToBlob(b.iconValue);
+      if (b.iconType === 'uploaded' && isDataUri) {
+        const blob = dataUrlToBlob(rawIconValue);
         if (blob) {
-          form.set('icon_file', blob, 'icon.webp');
+          form.set('icon_file', blob, mimeToIconFilename(blob.type));
           form.set('icon_value', '');
         } else {
-          form.set('icon_value', clampText(b.iconValue, PB_FIELD_LIMITS.iconValue));
+          // 未能转为合法图标文件（如超大 >256KB SVG 或损坏 DataURI）：禁止 clampText 拦腰截断，安全回退为首字徽章
+          const fallbackBadge = deriveDeterministicBadge(b.title || b.url);
+          form.set('icon_type', 'letter');
+          form.set('icon_value', fallbackBadge.letters);
+          form.set('source_tag', 'L4 首字徽章');
         }
+      } else if (isDataUri && rawIconValue.length > PB_FIELD_LIMITS.iconValue) {
+        const fallbackBadge = deriveDeterministicBadge(b.title || b.url);
+        form.set('icon_type', 'letter');
+        form.set('icon_value', fallbackBadge.letters);
+        form.set('source_tag', 'L4 首字徽章');
       } else {
-        form.set('icon_value', clampText(b.iconValue, PB_FIELD_LIMITS.iconValue));
+        form.set('icon_value', clampText(rawIconValue, PB_FIELD_LIMITS.iconValue));
       }
 
       await this.upsertPbRecord(col, item.recordId, form);
@@ -626,13 +673,41 @@ export class KtabSyncEngine {
       maxSeenTs = Math.max(maxSeenTs, remoteTs);
       if (remoteTs > (local.settingsUpdatedAtMs || 0)) {
         if (remoteSettings.appearance && typeof remoteSettings.appearance === 'object') {
-          mergedPatch.appearance = remoteSettings.appearance as AppearanceConfig;
+          let nextApp = remoteSettings.appearance as AppearanceConfig;
+          const pendingOutbox = await getOutboxItems();
+          const pendingSettings = [...pendingOutbox]
+            .reverse()
+            .find((it) => it.collection === PB_COLLECTIONS.userSettings);
+          if (pendingSettings) {
+            const pendingPayload =
+              pendingSettings.payload as OutboxPayloadMap['user_settings'];
+            nextApp = mergeAppearanceOnConflict(
+              pendingPayload.appearance,
+              pendingSettings.updatedAtMs,
+              nextApp,
+              lastSyncAt
+            ).appearance;
+          }
+          mergedPatch.appearance = nextApp;
         }
         if (Array.isArray(remoteSettings.engines)) {
           mergedPatch.engines = remoteSettings.engines as CustomSearchEngine[];
         }
         mergedPatch.settingsUpdatedAtMs = remoteTs;
       }
+    }
+
+    // 在合并远端 groups / bookmarks（含软删墓碑）后，统一清洗 appearance 中的孤儿 folders / gridPositions / dockBookmarkIds
+    const effectiveGroups = mergedPatch.groups ?? local.groups;
+    const effectiveBookmarks = mergedPatch.bookmarks ?? local.bookmarks;
+    const baseAppearance = mergedPatch.appearance ?? local.appearance;
+    const sanitized = sanitizeAppearanceReferences(baseAppearance, {
+      activeGroups: effectiveGroups,
+      activeBookmarks: effectiveBookmarks,
+      previousBookmarks: local.bookmarks,
+    });
+    if (sanitized.changed) {
+      mergedPatch.appearance = sanitized.appearance;
     }
 
     if (maxSeenTs > lastSyncAt) {
@@ -674,7 +749,16 @@ export class KtabSyncEngine {
           (a, b) => a.sortOrder - b.sortOrder
         );
         if (merged.length > 0) {
-          this.callbacks.onRemoteStateMerged({ groups: merged }, 'sse');
+          const sanitized = sanitizeAppearanceReferences(local.appearance, {
+            activeGroups: merged,
+            activeBookmarks: local.bookmarks,
+          });
+          this.callbacks.onRemoteStateMerged(
+            sanitized.changed
+              ? { groups: merged, appearance: sanitized.appearance }
+              : { groups: merged },
+            'sse'
+          );
           this.callbacks.onLog(`SSE 实时同步分组「${rec.name}」`, 'sse', true);
         }
       });
@@ -690,7 +774,17 @@ export class KtabSyncEngine {
         const merged = filterActiveRecords(mergeRecordsLWW(localRecs, [rec])).sort(
           (a, b) => a.sortOrder - b.sortOrder
         );
-        this.callbacks.onRemoteStateMerged({ bookmarks: merged }, 'sse');
+        const sanitized = sanitizeAppearanceReferences(local.appearance, {
+          activeGroups: local.groups,
+          activeBookmarks: merged,
+          previousBookmarks: local.bookmarks,
+        });
+        this.callbacks.onRemoteStateMerged(
+          sanitized.changed
+            ? { bookmarks: merged, appearance: sanitized.appearance }
+            : { bookmarks: merged },
+          'sse'
+        );
         this.callbacks.onLog(`SSE 实时同步 Link「${rec.title}」`, 'sse', true);
       });
 
@@ -710,13 +804,38 @@ export class KtabSyncEngine {
         this.callbacks.onLog(`SSE 实时同步壁纸「${rec.name}」`, 'sse');
       });
 
-      await pb.collection(PB_COLLECTIONS.userSettings).subscribe('*', (e) => {
+      await pb.collection(PB_COLLECTIONS.userSettings).subscribe('*', async (e) => {
         const remoteTs = Number(e.record.updated_at_ms ?? Date.now());
         const local = this.callbacks.getLocalState();
         if (remoteTs >= (local.settingsUpdatedAtMs || 0)) {
+          let nextAppearance: AppearanceConfig | undefined;
+          if (e.record.appearance && typeof e.record.appearance === 'object') {
+            let candidateApp = e.record.appearance as AppearanceConfig;
+            const [pendingOutbox, lastSyncAt] = await Promise.all([
+              getOutboxItems(),
+              getMeta<number>(LAST_SYNC_META_KEY),
+            ]);
+            const pendingSettings = [...pendingOutbox]
+              .reverse()
+              .find((it) => it.collection === PB_COLLECTIONS.userSettings);
+            if (pendingSettings) {
+              const pendingPayload =
+                pendingSettings.payload as OutboxPayloadMap['user_settings'];
+              candidateApp = mergeAppearanceOnConflict(
+                pendingPayload.appearance,
+                pendingSettings.updatedAtMs,
+                candidateApp,
+                lastSyncAt ?? 0
+              ).appearance;
+            }
+            nextAppearance = sanitizeAppearanceReferences(candidateApp, {
+              activeGroups: local.groups,
+              activeBookmarks: local.bookmarks,
+            }).appearance;
+          }
           this.callbacks.onRemoteStateMerged(
             {
-              appearance: e.record.appearance as AppearanceConfig | undefined,
+              appearance: nextAppearance,
               engines: Array.isArray(e.record.engines)
                 ? (e.record.engines as CustomSearchEngine[])
                 : undefined,

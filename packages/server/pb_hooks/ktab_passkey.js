@@ -14,6 +14,17 @@ function getChallengeSecret(os) {
   return os.getenv("KTAB_CHALLENGE_SECRET") || DEFAULT_CHALLENGE_SECRET;
 }
 
+/**
+ * 计算不可逆的服务端密钥加盐邮箱标签，避免公开 /passkey/options 在 challengeToken 明文 JSON 中暴露账号是否存在或内部 user.id
+ */
+function computeEmailChallengeTag(email, secret, lib) {
+  const clean = String(email || "")
+    .trim()
+    .toLowerCase();
+  if (!clean) return "";
+  return lib.sha256Hex("ktab_pk_email:" + secret + ":" + clean).slice(0, 24);
+}
+
 function isChallengeConsumed(store, challenge) {
   try {
     return Boolean(store.get(CHALLENGE_USED_PREFIX + challenge));
@@ -222,6 +233,7 @@ function verifyClientDataChallengeAndOrigin(params) {
   const { app, os, security, lib } = ctx;
   const nowMs = Date.now();
   const store = app.store();
+  const challengeFailStatus = expectedMode === "login" ? 401 : 400;
 
   let clientData = null;
   try {
@@ -247,11 +259,11 @@ function verifyClientDataChallengeAndOrigin(params) {
   if (challengeToken) {
     const parts = challengeToken.split(".");
     if (parts.length !== 2) {
-      return { ok: false, status: 400, message: "无效的 Challenge 令牌" };
+      return { ok: false, status: challengeFailStatus, message: "无效的 Challenge 令牌" };
     }
     const expectedSig = security.hs256(parts[0], secret);
     if (!security.equal(expectedSig, parts[1])) {
-      return { ok: false, status: 400, message: "Challenge 签名校验失败" };
+      return { ok: false, status: challengeFailStatus, message: "Challenge 签名校验失败" };
     }
     try {
       tokenPayload = JSON.parse(lib.base64UrlDecodeToUtf8(parts[0]));
@@ -262,7 +274,7 @@ function verifyClientDataChallengeAndOrigin(params) {
     if (tokenPayload && tokenPayload.c && isChallengeConsumed(store, tokenPayload.c)) {
       return {
         ok: false,
-        status: 400,
+        status: challengeFailStatus,
         message: "Challenge 已被使用，请重新发起验证",
       };
     }
@@ -270,7 +282,7 @@ function verifyClientDataChallengeAndOrigin(params) {
     if (isChallengeConsumed(store, clientData.challenge)) {
       return {
         ok: false,
-        status: 400,
+        status: challengeFailStatus,
         message: "Challenge 已被使用，请重新发起验证",
       };
     }
@@ -297,7 +309,7 @@ function verifyClientDataChallengeAndOrigin(params) {
   ) {
     return {
       ok: false,
-      status: 400,
+      status: challengeFailStatus,
       message:
         expectedMode === "register"
           ? "注册 Challenge 无效、已过期或不匹配当前账号"
@@ -384,16 +396,19 @@ function handlePasskeyOptions(e, ctx) {
       ? String(body.email || "")
           .trim()
           .toLowerCase()
+          .slice(0, 254)
       : "";
   let loginUser = null;
-  if (mode === "login" && email) {
+  if (mode === "login" && email && email.indexOf("@") > 0) {
     loginUser = lib.findFirstOrNull(app, "users", "email", email);
   }
 
+  // 安全加固：公开 login 模式的 challengeToken 严禁携带内部 user.id（防 Base64 解码枚举注册邮箱与内部主键），改用密钥加盐 eh 标签绑定
   const payload = {
     c: challenge,
     m: mode,
-    u: e.auth ? e.auth.id : loginUser ? loginUser.id : "",
+    u: mode === "register" && e.auth ? e.auth.id : "",
+    eh: mode === "login" && email ? computeEmailChallengeTag(email, secret, lib) : "",
     rp: rpId,
     o: lockedOrigin,
     exp: nowMs + CHALLENGE_TTL_MS,
@@ -549,14 +564,19 @@ function handlePasskeyRegister(e, ctx) {
     return lib.jsonError(e, 400, "缺少 credential.id");
   }
 
-  const publicKey = String(
-    response.publicKey ||
-      (parsedAuth && parsedAuth.cosePublicKeyB64Url) ||
-      response.attestationObject ||
-      ""
-  ).trim();
+  // 优先从 attestationObject / authenticatorData 精确提取标准 COSE_Key 字节（Base64URL），无 COSE 时兼容 SPKI DER，并强制校验公钥结构与曲线点合法性
+  const coseKeyB64Url = (parsedAuth && parsedAuth.cosePublicKeyB64Url) || "";
+  const fallbackKeyB64Url = String(response.publicKey || "").trim();
+  const publicKey = String(coseKeyB64Url || fallbackKeyB64Url).trim();
   if (!publicKey) {
     return lib.jsonError(e, 400, "缺少 Passkey 公钥数据");
+  }
+  if (!lib.parseWebAuthnPublicKey(publicKey)) {
+    return lib.jsonError(
+      e,
+      400,
+      "无效或不支持的 Passkey 公钥格式（仅支持标准 ES256 P-256 与 RS256）"
+    );
   }
 
   const aaguid =
@@ -605,7 +625,7 @@ function handlePasskeyRegister(e, ctx) {
  * POST /api/ktab/auth/passkey/login
  */
 function handlePasskeyLogin(e, ctx) {
-  const { app, lib } = ctx;
+  const { app, os, lib } = ctx;
   const body = lib.readBody(e);
   const credential = body.credential || body || {};
   const response = credential.response || {};
@@ -623,11 +643,16 @@ function handlePasskeyLogin(e, ctx) {
   }
 
   const credentialId = String(credential.id || credential.rawId || "").trim();
-  if (!credentialId || !response.authenticatorData || !response.signature) {
+  if (
+    !credentialId ||
+    !response.authenticatorData ||
+    !response.signature ||
+    !response.clientDataJSON
+  ) {
     return lib.jsonError(
       e,
       400,
-      "缺少 Passkey 断言字段（credential.id / authenticatorData / signature）"
+      "缺少 Passkey 断言字段（credential.id / authenticatorData / clientDataJSON / signature）"
     );
   }
 
@@ -636,9 +661,10 @@ function handlePasskeyLogin(e, ctx) {
     return lib.jsonError(e, 401, "无效的 Passkey 密码学签名格式");
   }
 
-  const parsedAuth = lib.parseAuthenticatorData(
-    lib.base64UrlDecodeToBytes(response.authenticatorData)
+  const authDataBytes = lib.base64UrlDecodeToBytes(
+    String(response.authenticatorData)
   );
+  const parsedAuth = lib.parseAuthenticatorData(authDataBytes);
   if (!parsedAuth || !parsedAuth.userPresent) {
     return lib.jsonError(e, 400, "authenticatorData 校验失败（缺少 UP 标志位）");
   }
@@ -662,15 +688,6 @@ function handlePasskeyLogin(e, ctx) {
     }
   }
 
-  const prevCounter = passkeyRec.getInt("counter") || 0;
-  if (
-    parsedAuth.counter > 0 &&
-    prevCounter > 0 &&
-    parsedAuth.counter <= prevCounter
-  ) {
-    return lib.jsonError(e, 403, "检测到异常的 Passkey 签名计数，请重新验证");
-  }
-
   let userRec = null;
   try {
     userRec = app.findRecordById("users", ownerUserId);
@@ -679,6 +696,43 @@ function handlePasskeyLogin(e, ctx) {
   }
   if (!userRec) {
     return lib.jsonError(e, 404, "凭证关联的账号不存在");
+  }
+
+  if (check.tokenPayload.eh) {
+    const ownerEmailTag = computeEmailChallengeTag(
+      userRec.getString("email"),
+      getChallengeSecret(os),
+      lib
+    );
+    if (!lib.constantTimeEqual(check.tokenPayload.eh, ownerEmailTag)) {
+      return lib.jsonError(e, 403, "Passkey 凭证与发起挑战的账号不匹配");
+    }
+  }
+
+  // 强制执行真实公钥密码学验签（authenticatorData || SHA256(clientDataJSON)），在更新 counter 前拦截任何伪造或篡改签名
+  const storedPublicKey = String(passkeyRec.getString("public_key") || "").trim();
+  const clientDataBytes = lib.base64UrlDecodeToBytes(
+    String(response.clientDataJSON)
+  );
+  if (
+    !storedPublicKey ||
+    !lib.verifyWebAuthnSignature({
+      publicKeyB64Url: storedPublicKey,
+      authenticatorDataBytes: authDataBytes,
+      clientDataBytes,
+      signatureBytes: sigBytes,
+    })
+  ) {
+    return lib.jsonError(e, 401, "Passkey 公钥密码学签名校验失败");
+  }
+
+  const prevCounter = passkeyRec.getInt("counter") || 0;
+  if (
+    parsedAuth.counter > 0 &&
+    prevCounter > 0 &&
+    parsedAuth.counter <= prevCounter
+  ) {
+    return lib.jsonError(e, 403, "检测到异常的 Passkey 签名计数，请重新验证");
   }
 
   const nowIso = new Date().toISOString();

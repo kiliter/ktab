@@ -253,3 +253,80 @@ test("Scheduled cron backup uses app.rootCmd.context() and runs only when due", 
     env.cleanup();
   }
 });
+
+test("WebDAV backup mutex lock via $app.store() prevents concurrent manual/download/cron backup collisions and releases cleanly", () => {
+  let activeUploads = 0;
+  let totalUploads = 0;
+  let concurrentManualStatus = 0;
+  let concurrentDownloadStatus = 0;
+  let envRef = null;
+  let adminRef = null;
+
+  const env = createMockPbEnv({
+    curlHandler: (args) => {
+      if (args.includes("-T")) {
+        activeUploads++;
+        totalUploads++;
+        assert.equal(activeUploads, 1, "Mutex must prevent re-entrant backup execution");
+
+        // Simulate same-second concurrent manual backup, sqlite download, and hourly cron firing mid-upload!
+        const { e: eManual2, res: rManual2 } = envRef.makeEvent({ auth: adminRef, body: {} });
+        webdav.handleRunWebdavBackup(eManual2, {
+          app: envRef.app,
+          os: envRef.os,
+          RecordCtor: envRef.RecordCtor,
+        });
+        concurrentManualStatus = rManual2.status;
+
+        const { e: eDl, res: rDl } = envRef.makeEvent({ auth: adminRef });
+        webdav.handleDownloadSqliteBackup(eDl, {
+          app: envRef.app,
+          os: envRef.os,
+          RecordCtor: envRef.RecordCtor,
+        });
+        concurrentDownloadStatus = rDl.status;
+
+        webdav.runScheduledWebdavBackup({ app: envRef.app, os: envRef.os });
+
+        activeUploads--;
+        return "201";
+      }
+      return "201";
+    },
+  });
+  envRef = env;
+
+  try {
+    const admin = makeAdmin(env.app);
+    adminRef = admin;
+
+    const { e: eCfg } = env.makeEvent({
+      auth: admin,
+      body: {
+        enabled: true,
+        url: "https://dav.example.com/dav",
+        username: "u",
+        password: "p",
+        remoteDir: "ktab",
+        autoIntervalHours: 1,
+        keepLocalCount: 5,
+      },
+    });
+    webdav.handleSaveWebdavConfig(eCfg, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+
+    const { e: e1, res: r1 } = env.makeEvent({ auth: admin, body: {} });
+    webdav.handleRunWebdavBackup(e1, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(r1.status, 200);
+    assert.equal(concurrentManualStatus, 409);
+    assert.equal(concurrentDownloadStatus, 409);
+    assert.equal(totalUploads, 1, "Cron must skip while manual backup holds lock");
+
+    // Lock is released in finally -> subsequent backup succeeds normally
+    const { e: e2, res: r2 } = env.makeEvent({ auth: admin, body: {} });
+    webdav.handleRunWebdavBackup(e2, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(r2.status, 200);
+    assert.equal(totalUploads, 2);
+  } finally {
+    env.cleanup();
+  }
+});

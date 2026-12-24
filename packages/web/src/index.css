@@ -1723,6 +1723,10 @@ body {
 
 .silksong-surface {
   transition: transform 0.26s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.silksong-frame:hover .silksong-surface,
+.silksong-surface[data-tracking="true"] {
   will-change: transform;
 }
 

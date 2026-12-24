@@ -392,3 +392,50 @@ test("Agent Token UI & Server Brand Catalog parity guard: ConfirmDialog revocati
     assert.equal(srvHit, webHit, `Brand matcher mismatch on input: ${input}`);
   }
 });
+
+test("Audit round guards: AppearanceTab partial slider reset, FreeGridGuideLayer memo isolation, BookmarkIcon onError fallback, and Action hook useMemo", () => {
+  // PIT-41 guard: AppearanceTab material slider reset must spread ...config instead of wiping folders/gridPositions/dockBookmarkIds
+  const appearanceTab = readWebFile("components/settings/AppearanceTab.tsx");
+  assert.equal(
+    /onChangeConfig\(\s*DEFAULT_APPEARANCE\s*\)/.test(appearanceTab),
+    false,
+    "AppearanceTab must NEVER call onChangeConfig(DEFAULT_APPEARANCE) directly (wipes folders, gridPositions, and dock)"
+  );
+  assert.match(
+    appearanceTab,
+    /onChangeConfig\(\{\s*\.\.\.config,[\s\S]*?wallpaperBlur:\s*DEFAULT_APPEARANCE\.wallpaperBlur/,
+    "AppearanceTab slider reset must preserve existing config fields via ...config"
+  );
+
+  // FreeGridGuideLayer must be React.memo-wrapped without freeDropTarget prop dependency
+  const app = readWebFile("App.tsx");
+  assert.match(
+    app,
+    /const\s+FreeGridGuideLayer[\s\S]{0,160}React\.memo\(/,
+    "FreeGridGuideLayer must be wrapped in React.memo to skip per-frame drag slot VDOM diffing"
+  );
+  assert.match(
+    app,
+    /<FreeGridGuideLayer\s+rows=\{visibleGridRowCount\}\s+cols=\{effectiveGridCols\}\s+compact=\{appearance\.compactCard\}\s*\/>/,
+    "FreeGridGuideLayer invocation must not pass freeDropTarget"
+  );
+
+  // BookmarkIcon uploaded <img> must fall back cleanly on decode/load error
+  const bookmarkIcon = readWebFile("components/BookmarkIcon.tsx");
+  assert.match(
+    bookmarkIcon,
+    /onError=\{\(\)\s*=>\s*setFailedSrc\(iconValue\)\}/,
+    "BookmarkIcon uploaded image must recover to L4 letter badge on error"
+  );
+
+  // All 4 workspace action sub-hooks must wrap their returned object in useMemo (PIT-31 guard)
+  for (const hookRel of [
+    "hooks/actions/useBookmarkActions.ts",
+    "hooks/actions/useFolderActions.ts",
+    "hooks/actions/useGroupWallpaperActions.ts",
+    "hooks/actions/useBackupActions.ts",
+  ]) {
+    const hookSrc = readWebFile(hookRel);
+    assert.match(hookSrc, /return\s+useMemo\(/, `${hookRel} must return a referentially stable useMemo object`);
+  }
+});

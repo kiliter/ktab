@@ -36,6 +36,22 @@ export const PROJECT_ENV_TONES: readonly ProjectEnvTone[] = [
   'slate',
 ] as const;
 
+/**
+ * 根据环境名称自动推导标准环境色系（与服务端 Agent API 语义全端统一）：
+ * 生产→emerald、灰度→amber、测试→violet、开发→indigo、本地/内网→cyan、其他→slate
+ */
+export function inferEnvTone(label: string): ProjectEnvTone {
+  const normalized = (label || '').trim().toLowerCase();
+  if (/灰度|预发|准生产|预生产|预演|pre-?prod|staging|stage|(?<![a-z])pre(?![a-z])|gray/.test(normalized)) {
+    return 'amber';
+  }
+  if (/生产|正式|线上|公网|主站|prod|live/.test(normalized)) return 'emerald';
+  if (/测试|联调|体验|sit|uat|qa|test/.test(normalized)) return 'violet';
+  if (/开发|dev/.test(normalized)) return 'indigo';
+  if (/本地|内网|局域|local|lan/.test(normalized)) return 'cyan';
+  return 'slate';
+}
+
 /** PocketBase 集合文本列最大字符上限契约（防止超长标题触发 HTTP 400 丢弃同步） */
 export const PB_FIELD_LIMITS = {
   groupName: 120,

@@ -1,11 +1,13 @@
 import {
   PB_FIELD_LIMITS,
   clampText,
+  dataUrlToBlob,
   deriveDeterministicBadge,
   formatShortHost,
   generatePbId,
   isValidPbId,
   midpointOrder,
+  mimeToIconFilename,
   type ProjectEnvItem,
   type ProjectEnvTone,
 } from '@ktab/shared';
@@ -164,11 +166,29 @@ export async function createPocketBaseBookmark(
   const now = Date.now();
   const recordId = generatePbId();
   const badge = deriveDeterministicBadge(title.trim() || url);
-  const hasUploadedIcon = Boolean(iconBlob || iconDataUrl);
-  const iconType = hasUploadedIcon ? 'uploaded' : 'letter';
-  // 当上传 icon_file 二进制文件时将 icon_value 置空，避免同一图标双份存储膨胀 SQLite 表
-  const rawIconValue = iconBlob ? '' : iconDataUrl || badge.letters;
-  const effectiveSourceTag = hasUploadedIcon ? sourceTag : 'L4 首字徽章';
+  const trimmedDataUrl = iconDataUrl?.trim() || '';
+  const effectiveBlob =
+    iconBlob ??
+    (trimmedDataUrl.startsWith('data:') ? dataUrlToBlob(trimmedDataUrl) ?? undefined : undefined);
+
+  let iconType: 'uploaded' | 'letter' = 'letter';
+  let safeIconValue = badge.letters;
+  let effectiveSourceTag: CreateBookmarkInput['sourceTag'] = 'L4 首字徽章';
+
+  if (effectiveBlob) {
+    // 当上传 icon_file 二进制文件时将 icon_value 置空，避免同一图标双份存储膨胀 SQLite 表
+    iconType = 'uploaded';
+    safeIconValue = '';
+    effectiveSourceTag = sourceTag;
+  } else if (
+    trimmedDataUrl &&
+    !trimmedDataUrl.startsWith('data:') &&
+    trimmedDataUrl.length <= PB_FIELD_LIMITS.iconValue
+  ) {
+    iconType = 'uploaded';
+    safeIconValue = trimmedDataUrl;
+    effectiveSourceTag = sourceTag;
+  }
 
   const environments: ProjectEnvItem[] = environment?.label.trim()
     ? [
@@ -185,8 +205,6 @@ export async function createPocketBaseBookmark(
   const hostSubtitle = input.subtitle ?? formatShortHost(url).replace(/^www\./, '');
   const safeTitle = clampText(title.trim() || hostSubtitle || url, PB_FIELD_LIMITS.title);
   const safeSubtitle = clampText(hostSubtitle, PB_FIELD_LIMITS.subtitle);
-  const safeIconValue =
-    rawIconValue.length <= PB_FIELD_LIMITS.iconValue ? rawIconValue : badge.letters;
 
   const form = new FormData();
   form.append('id', recordId);
@@ -204,14 +222,8 @@ export async function createPocketBaseBookmark(
   form.append('updated_at_ms', String(now));
   form.append('deleted_at_ms', '0');
 
-  if (iconBlob) {
-    const ext =
-      iconBlob.type === 'image/webp'
-        ? 'webp'
-        : iconBlob.type === 'image/svg+xml'
-        ? 'svg'
-        : 'png';
-    form.append('icon_file', iconBlob, `favicon-${recordId}.${ext}`);
+  if (effectiveBlob) {
+    form.append('icon_file', effectiveBlob, mimeToIconFilename(effectiveBlob.type));
   }
 
   const endpoint = `${auth.serverUrl.replace(/\/+$/, '')}/api/collections/bookmarks/records`;

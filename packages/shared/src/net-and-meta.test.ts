@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_SVG_ICON_BYTES,
   base64ToBytes,
   base64UrlToBytes,
   bytesToBase64,
   bytesToBase64Url,
+  dataUrlToBlob,
+  mimeToIconFilename,
   parseBase64DataUrl,
 } from './encoding.js';
 import { extractHtmlMeta, extractManifestIconCandidates } from './html-meta.js';
@@ -68,6 +71,62 @@ describe('encoding helpers', () => {
     expect(parsed?.mime).toBe('image/webp');
     expect(Array.from(parsed?.bytes ?? [])).toEqual(Array.from(raw));
     expect(parseBase64DataUrl('https://example.com/a.png')).toBeNull();
+  });
+
+  it('maps image MIME types to exact icon filenames via mimeToIconFilename', () => {
+    expect(mimeToIconFilename('image/svg+xml')).toBe('icon.svg');
+    expect(mimeToIconFilename('IMAGE/SVG+XML; charset=utf-8')).toBe('icon.svg');
+    expect(mimeToIconFilename('image/webp')).toBe('icon.webp');
+    expect(mimeToIconFilename('image/png')).toBe('icon.png');
+    expect(mimeToIconFilename('image/x-icon')).toBe('icon.ico');
+    expect(mimeToIconFilename('image/vnd.microsoft.icon')).toBe('icon.ico');
+    expect(mimeToIconFilename('image/jpeg')).toBe('icon.jpg');
+    expect(mimeToIconFilename('image/gif')).toBe('icon.gif');
+    expect(mimeToIconFilename('image/avif')).toBe('icon.avif');
+    expect(mimeToIconFilename('')).toBe('icon.webp');
+    expect(mimeToIconFilename('application/octet-stream')).toBe('icon.webp');
+  });
+
+  it('decodes both base64 and non-base64 UTF-8/percent-encoded SVG DataURLs with <=256KB cap', async () => {
+    const rawSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><text y="20">图标</text></svg>';
+
+    // 1. Percent-encoded non-base64 SVG DataURL
+    const encodedSvgUrl = `data:image/svg+xml,${encodeURIComponent(rawSvg)}`;
+    const pctBlob = dataUrlToBlob(encodedSvgUrl);
+    expect(pctBlob).not.toBeNull();
+    expect(pctBlob?.type).toBe('image/svg+xml');
+    expect(await pctBlob?.text()).toBe(rawSvg);
+
+    // 2. Unencoded UTF-8 SVG DataURL with charset param
+    const utf8SvgUrl = `data:image/svg+xml;charset=utf-8,${rawSvg}`;
+    const utf8Blob = dataUrlToBlob(utf8SvgUrl);
+    expect(utf8Blob).not.toBeNull();
+    expect(utf8Blob?.type).toBe('image/svg+xml');
+    expect(await utf8Blob?.text()).toBe(rawSvg);
+
+    // 3. Base64 SVG DataURL
+    const svgBytes = new TextEncoder().encode(rawSvg);
+    const b64SvgBlob = dataUrlToBlob(`data:image/svg+xml;base64,${bytesToBase64(svgBytes)}`);
+    expect(b64SvgBlob).not.toBeNull();
+    expect(b64SvgBlob?.type).toBe('image/svg+xml');
+    expect(await b64SvgBlob?.text()).toBe(rawSvg);
+
+    // 4. Rejects oversized (> 256KB) SVG DataURLs (both raw and base64)
+    const hugeBody = `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${'a'.repeat(
+      MAX_SVG_ICON_BYTES + 100
+    )} --></svg>`;
+    expect(dataUrlToBlob(`data:image/svg+xml,${hugeBody}`)).toBeNull();
+    expect(
+      dataUrlToBlob(
+        `data:image/svg+xml;base64,${bytesToBase64(new TextEncoder().encode(hugeBody))}`
+      )
+    ).toBeNull();
+
+    // 5. Rejects HTML error page masquerading as SVG, malformed percent encoding, and non-base64 bitmaps
+    expect(dataUrlToBlob('data:image/svg+xml,<!doctype html><html><body>404</body></html>')).toBeNull();
+    expect(dataUrlToBlob('data:image/svg+xml,%E0%A4%A')).toBeNull();
+    expect(dataUrlToBlob('data:image/png,raw-binary-not-base64')).toBeNull();
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  MAX_SVG_ICON_BYTES,
   extractHtmlMeta,
   extractManifestIconCandidates,
   extractOrigin,
@@ -23,6 +24,8 @@ const MAX_DATA_URI_CHARS = 512_000;
 const HIGH_RES_MIN_DIM = 128;
 const DEFAULT_TARGET_MAX_SIZE = 256;
 const DEFAULT_WEBP_QUALITY = 0.92;
+/** 总网络探测截止预算（严格小于前端 4500ms 桥接超时，留足余量做 WebP 压缩与跨帧通信） */
+const CAPTURE_TOTAL_BUDGET_MS = 3400;
 const CHROME_FAVICON_SENTINEL_URL = 'https://ktab-nonexistent-favicon-sentinel.invalid/';
 
 // Per-size memoized byte signature of Chrome's built-in fallback grey wireframe globe PNG
@@ -58,6 +61,9 @@ export function dataImageUriToBlob(rawUri: string): Blob | null {
     if (!parsed || parsed.bytes.byteLength < 16) return null;
     const sniffed = sniffImageMimeFromBytes(parsed.bytes, declaredMime);
     if (!sniffed) return null;
+    if (sniffed === 'image/svg+xml' && parsed.bytes.byteLength > MAX_SVG_ICON_BYTES) {
+      return null;
+    }
     const copy = new Uint8Array(parsed.bytes.byteLength);
     copy.set(parsed.bytes);
     return new Blob([copy], { type: sniffed });
@@ -69,6 +75,9 @@ export function dataImageUriToBlob(rawUri: string): Blob | null {
     if (bytes.byteLength < 16) return null;
     const sniffed = sniffImageMimeFromBytes(bytes, declaredMime);
     if (!sniffed) return null;
+    if (sniffed === 'image/svg+xml' && bytes.byteLength > MAX_SVG_ICON_BYTES) {
+      return null;
+    }
     return new Blob([bytes], { type: sniffed });
   } catch {
     return null;
@@ -144,7 +153,7 @@ export function sniffImageMimeFromBytes(
     return 'image/avif';
   }
 
-  const headSlice = bytes.subarray(0, Math.min(bytes.byteLength, 512));
+  const headSlice = bytes.subarray(0, Math.min(bytes.byteLength, 1024));
   const headText = new TextDecoder('utf-8', { fatal: false })
     .decode(headSlice)
     .trimStart()
@@ -238,7 +247,8 @@ async function measureImageBlobMinDim(blob: Blob): Promise<number> {
 
 async function readHtmlHeadStream(
   res: Response,
-  maxBytes = MAX_HTML_SNIPPET_BYTES
+  maxBytes = MAX_HTML_SNIPPET_BYTES,
+  deadlineAt?: number
 ): Promise<string> {
   if (!res.body) {
     return (await res.text()).slice(0, maxBytes);
@@ -250,12 +260,16 @@ async function readHtmlHeadStream(
 
   try {
     while (received < maxBytes) {
+      if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
       const { done, value } = await reader.read();
       if (done || !value) break;
       received += value.byteLength;
       html += decoder.decode(value, { stream: true });
       if (/<\/head\s*>/i.test(html)) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         break;
       }
     }
@@ -285,6 +299,9 @@ async function compressBlobToWebp(
   }
 
   const isSvg = inputBlob.type === 'image/svg+xml';
+  if (isSvg && inputBlob.size > MAX_SVG_ICON_BYTES) {
+    throw new Error('SVG 图标超过 256KB 上限');
+  }
 
   if (
     !isSvg &&
@@ -369,17 +386,70 @@ async function fetchRawBytes(
   timeoutMs = 3500,
   maxBytes = 2 * 1024 * 1024
 ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+  if (timeoutMs <= 0) return null;
   try {
     const res = await fetch(url, {
       credentials: includeCredentials ? 'include' : 'omit',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return null;
-    const buf = await res.arrayBuffer();
-    if (!buf || buf.byteLength < 16 || buf.byteLength > maxBytes) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+
+    const clHeader = res.headers.get('content-length');
+    if (clHeader !== null) {
+      const cl = Number(clHeader);
+      if (Number.isFinite(cl) && cl > maxBytes) {
+        await res.body?.cancel().catch(() => {});
+        return null;
+      }
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+
+    if (!res.body) {
+      const buf = await res.arrayBuffer();
+      if (!buf || buf.byteLength < 16 || buf.byteLength > maxBytes) return null;
+      return {
+        bytes: new Uint8Array(buf),
+        contentType,
+      };
+    }
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (total < 16) return null;
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
     return {
-      bytes: new Uint8Array(buf),
-      contentType: res.headers.get('content-type') || '',
+      bytes: merged,
+      contentType,
     };
   } catch {
     return null;
@@ -395,6 +465,9 @@ async function fetchImageBlob(
   if (!fetched) return null;
   const mime = sniffImageMimeFromBytes(fetched.bytes, fetched.contentType);
   if (!mime) return null;
+  if (mime === 'image/svg+xml' && fetched.bytes.byteLength > MAX_SVG_ICON_BYTES) {
+    return null;
+  }
   const copy = new Uint8Array(fetched.bytes.byteLength);
   copy.set(fetched.bytes);
   return new Blob([copy], { type: mime });
@@ -408,10 +481,17 @@ function getDefaultChromeGlobeBytes(size: number): Promise<Uint8Array | null> {
     const raw = await fetchRawBytes(
       buildChromeFaviconUrl(CHROME_FAVICON_SENTINEL_URL, size),
       false,
-      1500
+      1200
     );
-    return raw ? raw.bytes : null;
-  })();
+    const bytes = raw ? raw.bytes : null;
+    if (!bytes) {
+      defaultGlobeBytesCache.delete(size);
+    }
+    return bytes;
+  })().catch(() => {
+    defaultGlobeBytesCache.delete(size);
+    return null;
+  });
 
   defaultGlobeBytesCache.set(size, pending);
   return pending;
@@ -469,11 +549,19 @@ async function hasHostPermissionForUrl(pageUrl: string): Promise<boolean> {
 async function probeHighResSiteIcons(
   pageUrl: string,
   currentBestBlob: Blob | null,
-  currentBestDim: number
+  currentBestDim: number,
+  deadlineAt: number
 ): Promise<{ blob: Blob | null; dim: number; title?: string }> {
   let bestBlob = currentBestBlob;
   let bestDim = currentBestDim;
   let capturedTitle: string | undefined;
+
+  const remainingMs = (capMs: number): number =>
+    Math.max(0, Math.min(capMs, deadlineAt - Date.now()));
+
+  if (remainingMs(200) < 200) {
+    return { blob: bestBlob, dim: bestDim };
+  }
 
   const canFetchHost = await hasHostPermissionForUrl(pageUrl);
   const origin = extractOrigin(pageUrl);
@@ -481,30 +569,38 @@ async function probeHighResSiteIcons(
   let manifestUrl: string | undefined;
 
   if (canFetchHost) {
-    try {
-      const pageRes = await fetch(pageUrl, {
-        credentials: 'include',
-        signal: AbortSignal.timeout(4000),
-      });
-      if (pageRes.ok) {
-        const ct = pageRes.headers.get('content-type') || '';
-        if (ct.includes('text/html') || ct.includes('application/xhtml')) {
-          const html = await readHtmlHeadStream(pageRes);
-          const finalUrl = pageRes.url || pageUrl;
-          const meta = extractHtmlMeta(html, finalUrl);
-          if (meta.title) capturedTitle = meta.title;
-          candidateUrls = [...meta.iconCandidates];
-          manifestUrl = meta.manifestUrl;
+    const pageBudget = remainingMs(1800);
+    if (pageBudget >= 200) {
+      try {
+        const pageRes = await fetch(pageUrl, {
+          credentials: 'include',
+          signal: AbortSignal.timeout(pageBudget),
+        });
+        if (pageRes.ok) {
+          const ct = pageRes.headers.get('content-type') || '';
+          if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+            const html = await readHtmlHeadStream(pageRes, MAX_HTML_SNIPPET_BYTES, deadlineAt);
+            const finalUrl = pageRes.url || pageUrl;
+            const meta = extractHtmlMeta(html, finalUrl);
+            if (meta.title) capturedTitle = meta.title;
+            candidateUrls = [...meta.iconCandidates];
+            manifestUrl = meta.manifestUrl;
+          } else {
+            await pageRes.body?.cancel().catch(() => {});
+          }
+        } else {
+          await pageRes.body?.cancel().catch(() => {});
         }
+      } catch {
+        // Fall back to direct root high-res paths below
       }
-    } catch {
-      // Fall back to direct root high-res paths below
     }
 
     // Parse Web App Manifest (`manifest.webmanifest`) for 192×192 / 512×512 / SVG app icons
-    if (manifestUrl) {
+    const mfBudget = remainingMs(1000);
+    if (manifestUrl && mfBudget >= 180) {
       try {
-        const mfRaw = await fetchRawBytes(manifestUrl, true, 2200, MAX_MANIFEST_BYTES);
+        const mfRaw = await fetchRawBytes(manifestUrl, true, mfBudget, MAX_MANIFEST_BYTES);
         if (mfRaw) {
           const mfJson = new TextDecoder('utf-8', { fatal: false }).decode(mfRaw.bytes);
           const mfCandidates = extractManifestIconCandidates(mfJson, manifestUrl);
@@ -546,8 +642,11 @@ async function probeHighResSiteIcons(
 
   const maxProbes = Math.min(candidateUrls.length, 4);
   for (let i = 0; i < maxProbes; i++) {
+    const itemBudget = remainingMs(1200);
+    if (itemBudget < 160) break;
+
     const candidateUrl = candidateUrls[i]!;
-    const blob = await fetchImageBlob(candidateUrl, canFetchHost, 2800);
+    const blob = await fetchImageBlob(candidateUrl, canFetchHost, itemBudget);
     if (!blob) continue;
 
     const dim = await measureImageBlobMinDim(blob);
@@ -568,9 +667,9 @@ async function probeHighResSiteIcons(
  * - Fast Preview Mode (`allowHostFetch: false` — used by `handleListOpenTabs` for 16×16 tab rows):
  *   Resolves live `tab.favIconUrl` (`data:image/...` or `http(s)`) + local Chrome `/_favicon/` cache in <20ms.
  * - High-Res Save Mode (`allowHostFetch: true` — used by Bookmark Save, Popup, Context Menu & URL Resolve):
- *   Measures pixel dimensions of `tab.favIconUrl`; whenever `< 128×128` px (such as 16×16 / 32×32 tab favicons
- *   or Discourse 32×32 `<canvas>` badges), automatically upgrades via `<head>` (`SVG`, `180×180 apple-touch-icon`,
- *   `192×192 / 512×512 manifest.webmanifest`) and compresses to razor-sharp `<= 256px` Retina WebP (or lossless SVG)!
+ *   First secures a 0ms local `/_favicon/` baseline so slow sites never time out empty-handed, then probes `<head>` /
+ *   `manifest.webmanifest` under a strict `3400ms` total deadline (`< 4500ms` frontend bridge timeout) and outputs
+ *   lossless SVG (`<= 256KB`) or `<= 256px` Retina WebP!
  */
 export async function captureFaviconL2(
   pageUrl: string,
@@ -586,6 +685,7 @@ export async function captureFaviconL2(
   const maxSize = options.maxSize ?? DEFAULT_TARGET_MAX_SIZE;
   const encodeDataUrl = options.encodeDataUrl ?? true;
   const preferHighRes = Boolean(options.allowHostFetch);
+  const deadlineAt = Date.now() + CAPTURE_TOTAL_BUDGET_MS;
 
   if (!isHttpUrl(pageUrl)) {
     return { ok: false, sourceTag: 'L4 首字徽章', error: '仅支持 http/https 页面' };
@@ -597,39 +697,57 @@ export async function captureFaviconL2(
   let bestDim = 0;
   let sourceTag: 'L2 扩展缓存' | 'L2 内网抓包' = isIntranet ? 'L2 内网抓包' : 'L2 扩展缓存';
 
-  // 1. Live tab favIconUrl baseline (supports Discourse `data:image/png;base64,...` & HTTP intranet favicons)
   const fb = options.fallbackFavIconUrl?.trim();
-  if (fb) {
-    let fbBlob: Blob | null = null;
-    if (isDataImageUri(fb)) {
-      fbBlob = dataImageUriToBlob(fb);
-    } else if (isHttpUrl(fb)) {
-      const canIncludeCookies = await hasHostPermissionForUrl(fb);
-      fbBlob = await fetchImageBlob(fb, canIncludeCookies, 2500);
-    }
-    if (fbBlob) {
-      bestBlob = fbBlob;
-      bestDim = preferHighRes ? await measureImageBlobMinDim(fbBlob) : HIGH_RES_MIN_DIM;
+
+  // 1. 0ms synchronous data:image/... baseline (e.g. Discourse dynamic `<canvas>` badge)
+  if (fb && isDataImageUri(fb)) {
+    const inlineBlob = dataImageUriToBlob(fb);
+    if (inlineBlob) {
+      bestBlob = inlineBlob;
+      bestDim = preferHighRes ? await measureImageBlobMinDim(inlineBlob) : HIGH_RES_MIN_DIM;
     }
   }
 
-  // 2. High-Res Upgrade (`SVG` / `180×180 apple-touch-icon` / `192×192~512×512 manifest`) whenever saving & icon < 128px!
-  if (preferHighRes && bestDim < HIGH_RES_MIN_DIM) {
-    const upgraded = await probeHighResSiteIcons(pageUrl, bestBlob, bestDim);
-    if (upgraded.title) capturedTitle = upgraded.title;
-    if (upgraded.blob && upgraded.dim > bestDim) {
-      bestBlob = upgraded.blob;
-      bestDim = upgraded.dim;
-      if (isIntranet) sourceTag = 'L2 内网抓包';
-    }
-  }
-
-  // 3. Chrome local `/_favicon/` disk cache (0 network fallback for sleeping tabs / unreachable pages)
-  if (!bestBlob) {
+  // 2. 0ms local Chrome `/_favicon/` disk cache baseline BEFORE any external network fetches!
+  if (!bestBlob || (preferHighRes && bestDim < HIGH_RES_MIN_DIM)) {
     const cachedFav = await fetchRealChromeCachedFavicon(pageUrl, size);
     if (cachedFav) {
-      bestBlob = cachedFav;
-      sourceTag = 'L2 扩展缓存';
+      const cachedDim = preferHighRes
+        ? await measureImageBlobMinDim(cachedFav)
+        : HIGH_RES_MIN_DIM;
+      if (!bestBlob || cachedDim > bestDim) {
+        bestBlob = cachedFav;
+        bestDim = cachedDim;
+        sourceTag = 'L2 扩展缓存';
+      }
+    }
+  }
+
+  // 3. Optional live HTTP tab `favIconUrl` check within bounded budget
+  if (fb && isHttpUrl(fb) && (!bestBlob || (preferHighRes && bestDim < HIGH_RES_MIN_DIM))) {
+    const fbBudget = Math.max(0, Math.min(1200, deadlineAt - Date.now()));
+    if (fbBudget >= 150) {
+      const canIncludeCookies = await hasHostPermissionForUrl(fb);
+      const fbBlob = await fetchImageBlob(fb, canIncludeCookies, fbBudget);
+      if (fbBlob) {
+        const fbDim = preferHighRes ? await measureImageBlobMinDim(fbBlob) : HIGH_RES_MIN_DIM;
+        if (!bestBlob || fbDim > bestDim) {
+          bestBlob = fbBlob;
+          bestDim = fbDim;
+          sourceTag = isIntranet ? 'L2 内网抓包' : 'L2 扩展缓存';
+        }
+      }
+    }
+  }
+
+  // 4. High-Res Upgrade (`SVG` / `180×180 apple-touch-icon` / `192×192~512×512 manifest`) constrained by 3400ms total deadline
+  if (preferHighRes && bestDim < HIGH_RES_MIN_DIM && deadlineAt - Date.now() >= 200) {
+    const upgraded = await probeHighResSiteIcons(pageUrl, bestBlob, bestDim, deadlineAt);
+    if (upgraded.title) capturedTitle = upgraded.title;
+    if (upgraded.blob && (!bestBlob || upgraded.dim > bestDim)) {
+      bestBlob = upgraded.blob;
+      bestDim = upgraded.dim;
+      sourceTag = isIntranet ? 'L2 内网抓包' : 'L2 扩展缓存';
     }
   }
 

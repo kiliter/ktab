@@ -6,6 +6,8 @@ const TOKEN_PREFIX_TAG = "ktab_pat_";
 const MAX_TOKENS_PER_USER = 20;
 const MAX_GROUPS_PER_APPLY = 50;
 const MAX_BOOKMARKS_PER_APPLY = 500;
+const MAX_DOCK_ITEMS = 16;
+const FOLDER_GRID_KEY_PREFIX = "folder-item:";
 const SORT_ORDER_STEP = 1000;
 
 const AGENT_FAIL_PREFIX = "ktab_agent_fail:";
@@ -92,7 +94,7 @@ const INITIAL_SEARCH_ENGINES = [
     id: "baidu",
     name: "百度",
     iconSrc: "/brand-icons/baidu.svg",
-    placeholder: "百度一下，或实时检索工作台所有快捷方式...",
+    placeholder: "百度一下，或实时检索工作台所有 Link...",
     urlTemplate: "https://www.baidu.com/s?wd=%s",
   },
   {
@@ -248,18 +250,67 @@ function extractHeader(e, name) {
   return String(e.request.header.get(name) || "").trim();
 }
 
-function extractClientIp(e) {
+function isLoopbackIp(ip) {
+  const s = String(ip || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (!s || s === "local" || s === "localhost" || s === "::1") {
+    return true;
+  }
+  return /^127\./.test(s) || /^::ffff:127\./.test(s);
+}
+
+function extractTrustedForwardedFirstIp(e) {
+  const xff = extractHeader(e, "X-Forwarded-For");
+  if (xff) {
+    const first = clampText(xff.split(",")[0].trim(), 64);
+    if (first && !isLoopbackIp(first)) return first;
+  }
+  const xri = clampText(extractHeader(e, "X-Real-IP"), 64);
+  if (xri && !isLoopbackIp(xri)) return xri;
+  return "";
+}
+
+function extractDirectIp(e) {
   try {
     if (e && typeof e.realIP === "function") {
-      const ip = String(e.realIP() || "").trim();
-      if (ip) return ip;
+      return clampText(String(e.realIP() || "").trim(), 64);
     }
   } catch (_) {}
-  const xri = extractHeader(e, "X-Real-IP");
-  if (xri) return xri;
-  const xff = extractHeader(e, "X-Forwarded-For");
-  if (xff) return xff.split(",")[0].trim();
-  return "local";
+  return "";
+}
+
+function extractClientIp(e) {
+  const directIp = extractDirectIp(e);
+  if (directIp && !isLoopbackIp(directIp)) {
+    return directIp;
+  }
+  const forwardedIp = extractTrustedForwardedFirstIp(e);
+  if (forwardedIp) return forwardedIp;
+  return directIp || "local";
+}
+
+/**
+ * 构建防爆破失败限流分桶键：
+ * 当 e.realIP() 为本机回环（127.0.0.1 / ::1，典型宿主机 Lucky 反代至 127.0.0.1:8090 场景）时，
+ * 优先使用反代透传的转发头首跳 IP；若无转发头或纯本机多 Agent 调用，则结合脱敏 Token SHA-256 前缀分桶，
+ * 彻底避免单次错误令牌把同机反代的全部正常调用连坐封禁 5 分钟。
+ */
+function resolveAgentFailureBucket(e, rawToken, lib) {
+  const directIp = extractDirectIp(e);
+  if (directIp && !isLoopbackIp(directIp)) {
+    return "ip:" + directIp;
+  }
+  const forwardedIp = extractTrustedForwardedFirstIp(e);
+  if (forwardedIp) {
+    return "xff:" + forwardedIp;
+  }
+  const loTag = directIp || "local";
+  if (rawToken) {
+    return "lo:" + loTag + ":" + lib.sha256Hex(rawToken).slice(0, 16);
+  }
+  return "lo:" + loTag + ":anon";
 }
 
 function extractQueryParam(e, key) {
@@ -518,12 +569,6 @@ function authenticateAgentRequest(e, ctx, forceTouch) {
   const clientIp = extractClientIp(e);
   const store = typeof app.store === "function" ? app.store() : null;
 
-  const rl = checkAgentIpFailureLimit(store, clientIp, nowMs);
-  if (rl.blocked) {
-    lib.jsonError(e, 429, "无效访问令牌尝试次数过多，请 5 分钟后再试");
-    return null;
-  }
-
   const rawToken = extractRawAgentToken(e);
   if (!rawToken) {
     lib.jsonError(
@@ -534,13 +579,20 @@ function authenticateAgentRequest(e, ctx, forceTouch) {
     return null;
   }
 
+  const failBucket = resolveAgentFailureBucket(e, rawToken, lib);
+  const rl = checkAgentIpFailureLimit(store, failBucket, nowMs);
+  if (rl.blocked) {
+    lib.jsonError(e, 429, "无效访问令牌尝试次数过多，请 5 分钟后再试");
+    return null;
+  }
+
   if (
     !rawToken.startsWith(TOKEN_PREFIX_TAG) ||
     rawToken.length < 32 ||
     rawToken.length > 128 ||
     !/^ktab_pat_[A-Za-z0-9]+$/.test(rawToken)
   ) {
-    recordAgentIpFailure(store, lib, clientIp, rl.count, nowMs);
+    recordAgentIpFailure(store, lib, failBucket, rl.count, nowMs);
     lib.jsonError(
       e,
       401,
@@ -552,7 +604,7 @@ function authenticateAgentRequest(e, ctx, forceTouch) {
   const expectedHash = lib.sha256Hex(rawToken);
   const tokenRec = lib.findFirstOrNull(app, "agent_tokens", "token_hash", expectedHash);
   if (!tokenRec || !lib.constantTimeEqual(tokenRec.getString("token_hash"), expectedHash)) {
-    recordAgentIpFailure(store, lib, clientIp, rl.count, nowMs);
+    recordAgentIpFailure(store, lib, failBucket, rl.count, nowMs);
     lib.jsonError(e, 401, "Agent 访问令牌无效或已被吊销");
     return null;
   }
@@ -579,7 +631,7 @@ function authenticateAgentRequest(e, ctx, forceTouch) {
     return null;
   }
 
-  clearAgentIpFailures(store, clientIp);
+  clearAgentIpFailures(store, failBucket);
 
   // 更新最近使用时间（GET 读取做 60 秒写入节流，降低高频读取对 SQLite WAL 的写放大）
   const prevUsedIso = tokenRec.getString("last_used_at") || "";
@@ -692,10 +744,12 @@ function loadUserWorkspaceState(app, userId) {
 }
 
 function buildWorkspaceResponsePayload(userRec, state, catalog, includeBrandIcons) {
+  const activeGroupIdSet = Object.create(null);
   const groupNameById = Object.create(null);
   const groupBmCount = Object.create(null);
   for (let i = 0; i < state.activeGroupRecs.length; i++) {
     const g = state.activeGroupRecs[i];
+    activeGroupIdSet[g.id] = true;
     groupNameById[g.id] = g.getString("name") || "";
     groupBmCount[g.id] = 0;
   }
@@ -709,6 +763,57 @@ function buildWorkspaceResponsePayload(userRec, state, catalog, includeBrandIcon
   const dockPinSet = Object.create(null);
   for (let i = 0; i < state.activeDockIds.length; i++) {
     dockPinSet[state.activeDockIds[i]] = true;
+  }
+
+  // 解析存活分组下的只读文件夹列表及 bookmark -> folderId 归属映射
+  const rawFolders = Array.isArray(state.appearance.folders)
+    ? state.appearance.folders
+    : [];
+  const validRawFolders = [];
+  const seenFolderId = Object.create(null);
+  for (let i = 0; i < rawFolders.length; i++) {
+    const f = rawFolders[i];
+    if (!f || typeof f !== "object" || Array.isArray(f)) continue;
+    const fid = String(f.id || "").trim();
+    const fgid = String(f.groupId || "").trim();
+    if (!fid || !activeGroupIdSet[fgid] || seenFolderId[fid]) continue;
+    seenFolderId[fid] = true;
+    validRawFolders.push(f);
+  }
+  validRawFolders.sort(
+    (a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0)
+  );
+
+  const bmFolderIdById = Object.create(null);
+  const folders = [];
+  for (let i = 0; i < validRawFolders.length; i++) {
+    const f = validRawFolders[i];
+    const fid = String(f.id || "").trim();
+    const fgid = String(f.groupId || "").trim();
+    const rawBmIds = Array.isArray(f.bookmarkIds) ? f.bookmarkIds : [];
+    const validBmIds = [];
+    for (let k = 0; k < rawBmIds.length; k++) {
+      const bmId = String(rawBmIds[k] || "").trim();
+      if (!bmId || bmFolderIdById[bmId]) continue;
+      const bmRec = state.activeBmMap[bmId];
+      if (bmRec && bmRec.getString("group_id") === fgid) {
+        bmFolderIdById[bmId] = fid;
+        validBmIds.push(bmId);
+      }
+    }
+    folders.push({
+      id: fid,
+      groupId: fgid,
+      groupName: groupNameById[fgid] || "",
+      title: String(f.title || ""),
+      cols: Number(f.cols || 4),
+      rows: Number(f.rows || 4),
+      accent: String(f.accent || "crimson"),
+      bookmarkIds: validBmIds,
+      bookmarkCount: validBmIds.length,
+      sortOrder: Number(f.sortOrder || 1000),
+      updatedAtMs: Number(f.updatedAtMs || 0),
+    });
   }
 
   const groups = state.activeGroupRecs.map((g) => ({
@@ -731,6 +836,7 @@ function buildWorkspaceResponsePayload(userRec, state, catalog, includeBrandIcon
       id: b.id,
       groupId: gid,
       groupName: groupNameById[gid] || "",
+      folderId: bmFolderIdById[b.id] || null,
       title: b.getString("title") || "",
       url: b.getString("url") || "",
       subtitle: b.getString("subtitle") || "",
@@ -778,11 +884,13 @@ function buildWorkspaceResponsePayload(userRec, state, catalog, includeBrandIcon
     },
     summary: {
       groupCount: groups.length,
+      folderCount: folders.length,
       bookmarkCount: bookmarks.length,
       dockCount: state.activeDockIds.length,
       brandIconCount: catalog.BRAND_ICONS.length,
     },
     groups,
+    folders,
     bookmarks,
     dock: {
       showBottomDock: state.appearance.showBottomDock !== false,
@@ -2067,11 +2175,136 @@ function handleAgentApply(e, ctx) {
     return Boolean(bm && bm.action !== "delete");
   });
 
+  // 对齐前端底部 Dock 16 项上限
+  if (nextDockIds.length > MAX_DOCK_ITEMS) {
+    return lib.jsonError(
+      e,
+      400,
+      "底部 Dock 栏最多固定 " +
+        MAX_DOCK_ITEMS +
+        " 个 Link（当前请求合并后共 " +
+        nextDockIds.length +
+        " 个），请先通过 dockUnpin 取消部分固定项"
+    );
+  }
+
   const showBottomDockChanged =
     typeof body.showBottomDock === "boolean" &&
     body.showBottomDock !== Boolean(state.appearance.showBottomDock);
   const dockChanged =
     !areStringArraysEqual(state.activeDockIds, nextDockIds) || showBottomDockChanged;
+
+  // 同步清洗 user_settings.appearance 中的 folders 与 gridPositions（跨分支兼容）：
+  // ① 移除已软删分组下的 WorkspaceFolder 及其 gridPositions['folder-item:' + folder.id]
+  // ② 从存活 folders[].bookmarkIds 移除已软删或当前 bm.groupId !== folder.groupId 的 Link ID
+  // ③ 从 gridPositions 移除已软删、本次跨分组变更了 groupId 或正处于某个文件夹内的 bm.id
+  const survivingGroupSet = Object.create(null);
+  for (let i = 0; i < plannedGroupOrder.length; i++) {
+    if (plannedGroupOrder[i].action !== "delete") {
+      survivingGroupSet[plannedGroupOrder[i].id] = true;
+    }
+  }
+
+  const survivingBmById = Object.create(null);
+  const movedGroupBmSet = Object.create(null);
+  for (let i = 0; i < plannedBookmarkOrder.length; i++) {
+    const bm = plannedBookmarkOrder[i];
+    if (bm.action !== "delete") {
+      survivingBmById[bm.id] = bm;
+      if (bm.existingRec && bm.existingRec.getString("group_id") !== bm.groupId) {
+        movedGroupBmSet[bm.id] = true;
+      }
+    }
+  }
+
+  let foldersChanged = false;
+  let nextFolders = state.appearance.folders;
+  const survivingFolderSet = Object.create(null);
+  const removedFolderSet = Object.create(null);
+  const inFolderBmSet = Object.create(null);
+
+  if (Array.isArray(state.appearance.folders)) {
+    const cleanedFolders = [];
+    for (let i = 0; i < state.appearance.folders.length; i++) {
+      const f = state.appearance.folders[i];
+      if (!f || typeof f !== "object" || Array.isArray(f)) {
+        foldersChanged = true;
+        continue;
+      }
+      const fid = String(f.id || "").trim();
+      const fgid = String(f.groupId || "").trim();
+      if (!fid || !survivingGroupSet[fgid]) {
+        if (fid) removedFolderSet[fid] = true;
+        foldersChanged = true;
+        continue;
+      }
+      survivingFolderSet[fid] = true;
+      const prevBmIds = Array.isArray(f.bookmarkIds) ? f.bookmarkIds : [];
+      const cleanBmIds = [];
+      for (let k = 0; k < prevBmIds.length; k++) {
+        const bmId = String(prevBmIds[k] || "").trim();
+        if (!bmId || inFolderBmSet[bmId]) continue;
+        const hitBm = survivingBmById[bmId];
+        if (hitBm && hitBm.groupId === fgid) {
+          inFolderBmSet[bmId] = true;
+          cleanBmIds.push(bmId);
+        }
+      }
+      if (!Array.isArray(f.bookmarkIds) || !areStringArraysEqual(prevBmIds, cleanBmIds)) {
+        foldersChanged = true;
+        cleanedFolders.push(
+          Object.assign({}, f, {
+            bookmarkIds: cleanBmIds,
+            updatedAtMs: nowMs,
+          })
+        );
+      } else {
+        cleanedFolders.push(f);
+      }
+    }
+    if (foldersChanged) {
+      nextFolders = cleanedFolders;
+    }
+  }
+
+  let gridPositionsChanged = false;
+  let nextGridPositions = state.appearance.gridPositions;
+  const rawGridPositions = state.appearance.gridPositions;
+
+  if (
+    rawGridPositions &&
+    typeof rawGridPositions === "object" &&
+    !Array.isArray(rawGridPositions)
+  ) {
+    const cleanedGridPositions = {};
+    const gridKeys = Object.keys(rawGridPositions);
+    for (let i = 0; i < gridKeys.length; i++) {
+      const key = gridKeys[i];
+      if (key.indexOf(FOLDER_GRID_KEY_PREFIX) === 0) {
+        const fid = key.slice(FOLDER_GRID_KEY_PREFIX.length);
+        if (removedFolderSet[fid] || !survivingFolderSet[fid]) {
+          gridPositionsChanged = true;
+          continue;
+        }
+        cleanedGridPositions[key] = rawGridPositions[key];
+      } else {
+        if (
+          !survivingBmById[key] ||
+          movedGroupBmSet[key] ||
+          inFolderBmSet[key]
+        ) {
+          gridPositionsChanged = true;
+          continue;
+        }
+        cleanedGridPositions[key] = rawGridPositions[key];
+      }
+    }
+    if (gridPositionsChanged) {
+      nextGridPositions = cleanedGridPositions;
+    }
+  }
+
+  const settingsChanged = dockChanged || foldersChanged || gridPositionsChanged;
 
   // 汇总统计与变更明细
   const groupStats = { created: 0, updated: 0, deleted: 0, unchanged: 0 };
@@ -2146,7 +2379,7 @@ function handleAgentApply(e, ctx) {
     bookmarkStats.created > 0 ||
     bookmarkStats.updated > 0 ||
     bookmarkStats.deleted > 0 ||
-    dockChanged;
+    settingsChanged;
 
   // dryRun 预演模式：零数据库写入直接返回完整变更计划
   if (dryRun) {
@@ -2160,6 +2393,8 @@ function handleAgentApply(e, ctx) {
         groups: groupStats,
         bookmarks: bookmarkStats,
         dockChanged,
+        foldersChanged,
+        gridPositionsChanged,
         dockBeforeCount: state.activeDockIds.length,
         dockAfterCount: nextDockIds.length,
       },
@@ -2233,7 +2468,7 @@ function handleAgentApply(e, ctx) {
         targetApp.save(rec);
       }
 
-      if (dockChanged) {
+      if (settingsChanged) {
         const settingsCol = targetApp.findCollectionByNameOrId("user_settings");
         const settingsRec = state.settingsRec || new RecordCtor(settingsCol);
         if (!state.settingsRec) {
@@ -2244,6 +2479,12 @@ function handleAgentApply(e, ctx) {
         });
         if (typeof body.showBottomDock === "boolean") {
           nextAppearance.showBottomDock = body.showBottomDock;
+        }
+        if (foldersChanged) {
+          nextAppearance.folders = nextFolders;
+        }
+        if (gridPositionsChanged) {
+          nextAppearance.gridPositions = nextGridPositions;
         }
         settingsRec.set("appearance", nextAppearance);
         settingsRec.set("engines", state.engines);
@@ -2280,6 +2521,8 @@ function handleAgentApply(e, ctx) {
       groups: groupStats,
       bookmarks: bookmarkStats,
       dockChanged,
+      foldersChanged,
+      gridPositionsChanged,
       dockBeforeCount: state.activeDockIds.length,
       dockAfterCount: nextDockIds.length,
     },

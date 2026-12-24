@@ -100,13 +100,13 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 
 | 文件路径 | 职责 |
 | --- | --- |
-| [`packages/server/pb_hooks/main.pb.js`](../packages/server/pb_hooks/main.pb.js) | 薄入口：全局响应头中间件 `routerUse` + 自定义路由注册（系统初始化、管理员账号管理、WebDAV 备份、容器内在线 OTA 更新、Meta 抓取、Passkey 与 TOTP） |
+| [`packages/server/pb_hooks/main.pb.js`](../packages/server/pb_hooks/main.pb.js) | 薄入口：全局响应头中间件 `routerUse` + `$apis.bodyLimit` 请求体限流守卫（公开认证/meta 路由 `64KB`、Agent apply `2MB`）+ 自定义路由注册 |
 | [`packages/server/pb_hooks/ktab_admin.js`](../packages/server/pb_hooks/ktab_admin.js) | 私有部署引导与管理员鉴权：`GET /api/ktab/system/status`、`POST /api/ktab/system/setup`（0 用户首启建管理员并自动初始化默认分组）及管理员专属 `GET/POST/DELETE /api/ktab/admin/users` |
 | [`packages/server/pb_hooks/ktab_webdav.js`](../packages/server/pb_hooks/ktab_webdav.js) | 管理员专属 SQLite → WebDAV 备份与下载：`GET/POST /api/ktab/admin/webdav/config`、`POST /api/ktab/admin/webdav/test`、`POST /api/ktab/admin/webdav/backup`、`POST /api/ktab/admin/sqlite/download` 与每小时定时检查任务 `ktab_webdav_auto_backup` |
 | [`packages/server/pb_hooks/ktab_update.js`](../packages/server/pb_hooks/ktab_update.js) | 管理员专属免 `docker.sock` 容器内在线 OTA 热更新与回滚：`GET /api/ktab/admin/update/status`、`POST /api/ktab/admin/update/{config,check,apply,rollback}` 与 6 小时定时检测 `ktab_update_auto_check` |
-| [`packages/server/pb_hooks/ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js) | 纯 JS 高性能工具库：O(1) 查表法 UTF-8/Base64/Base64URL/Base32、纯 JS SHA-256（WebAuthn `rpIdHash` 校验）与 RFC 6238 HMAC-SHA1 TOTP、RFC 4291 `2000::/3` IPv6 + Tailscale IPv4 严格 SSRF 校验、`</head>` 提前截断 HTML Title/Favicon 提取、带剩余字节上限防 DoS 的 CBOR/AuthenticatorData 解析、20+ AAGUID 映射表与 `requireAdmin`/有界 Store 公共原语 |
-| [`packages/server/pb_hooks/ktab_meta.js`](../packages/server/pb_hooks/ktab_meta.js) | `POST /api/ktab/fetch-meta`：`curl --globoff --max-filesize` 逐跳手动重定向 SSRF 校验抓取、高分图标转 Data URI、CF Worker 自动兜底 |
-| [`packages/server/pb_hooks/ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js) | `POST /api/ktab/auth/passkey/{options,register,login}` + 公共 `verifyClientDataChallengeAndOrigin()`（含 `rpIdHash === SHA256(rpId)` 强校验、Origin 回退校验与 `userHandle` 一致性核验）+ 有界单次消费防重放 Store |
+| [`packages/server/pb_hooks/ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js) | 纯 JS 高性能工具库：O(1) 查表法 UTF-8/Base64/Base64URL/Base32、纯 JS SHA-256 与 `BigInt` COSE 公钥验签（支持 ES256 / ECDSA P-256 `alg: -7` 与 RS256 `alg: -257`）、RFC 6238 HMAC-SHA1 TOTP、RFC 4291 `2000::/3` IPv6 + Tailscale IPv4 严格 SSRF 校验、`</head>` 提前截断 HTML Title/Favicon 提取、精确首个 CBOR 值边界切取与剩余字节上限防 DoS 解析、20+ AAGUID 映射表及有界 Store 原语 |
+| [`packages/server/pb_hooks/ktab_meta.js`](../packages/server/pb_hooks/ktab_meta.js) | `POST /api/ktab/fetch-meta`：`curl --proto "=http,https" --globoff --max-filesize` 逐跳手动重定向 SSRF 校验 + 容器 `getent ahosts` / `--resolve` 防 DNS Rebinding、`1024B` SVG 头部嗅探、高清图标转 Data URI 与 CF Worker 兜底 |
+| [`packages/server/pb_hooks/ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js) | `POST /api/ktab/auth/passkey/{options,register,login}` + 真实 COSE 公钥密码学验签（`authenticatorData \|\| SHA256(clientDataJSON)`）+ 登录 `options` 密钥加盐邮箱摘要防 `userId` 枚举 + `rpIdHash === SHA256(rpId)` 强校验与有界单次消费防重放 Store |
 | [`packages/server/pb_hooks/ktab_totp.js`](../packages/server/pb_hooks/ktab_totp.js) | `POST /api/ktab/auth/totp/{setup,verify,disable}` + 未携带 JWT 时强制密码联合校验、6 位码单次消费防重放与连续失败锁定 + `users.totp_enabled` 同步 |
 | [`packages/server/pb_hooks/ktab_agent.js`](../packages/server/pb_hooks/ktab_agent.js) | 用户级 Agent 访问令牌签发/列表/吊销（`GET/POST/DELETE /api/ktab/auth/agent-tokens`）与纯 `ktab_pat_` Bearer Token 鉴权的工作台快照读取（`GET /api/ktab/agent/workspace`）及防误删声明式幂等编排引擎（`POST /api/ktab/agent/apply`） |
 | [`packages/server/pb_hooks/ktab_brand_catalog.js`](../packages/server/pb_hooks/ktab_brand_catalog.js) | 与前端 `brandIcons.ts` 100% 同源（单测强校验）的 116 款内置品牌图标目录与词边界安全 `matchBrandIcon` 匹配器 |
@@ -121,7 +121,7 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | --- | --- | --- |
 | `POST /api/ktab/auth/passkey/options` | `register` 需登录；`login` 公开 | 签发一次性 `challenge`（32 字节高熵 Base64URL），同时存入 `$app.store()` 与 HMAC `challengeToken`；返回顶层 WebAuthn 参数（兼容 `@ktab/web` 直接读取）与 `publicKey`/`challengeToken`。 |
 | `POST /api/ktab/auth/passkey/register` | 需登录（`$apis.requireAuth()`） | 兼容顶层 `{ id, rawId, name, response }` 及嵌套 `{ challengeToken, credential }`；校验 `webauthn.create`、Challenge、Origin，解析 `attestationObject`/`authenticatorData` 提取 `aaguid`/`counter`/公钥并入库 `passkeys`，返回含 `passkey` 对象。 |
-| `POST /api/ktab/auth/passkey/login` | 公开 | 校验 `webauthn.get`、Challenge、Origin、`UP` 标志位、Counter 单调性，更新 `counter` 与 `last_used_at`，签发 PocketBase JWT（`userRec.newAuthToken()`），返回 `{ token, record, authMethod: "passkey", passkey }`。 |
+| `POST /api/ktab/auth/passkey/login` | 公开 | 校验 `webauthn.get`、Challenge、Origin、`UP` 标志位、`authenticatorData \|\| SHA256(clientDataJSON)` 的真实 COSE 公钥签名（ES256 / RS256）与 Counter 单调性，更新 `counter` 与 `last_used_at`，签发 PocketBase JWT（`userRec.newAuthToken()`），返回 `{ token, record, authMethod: "passkey", passkey }`。 |
 
 **核心安全与兼容性设计**：
 
@@ -161,7 +161,7 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | `GET /api/ktab/admin/webdav/config` | 管理员 | 返回 WebDAV 配置（永不回传明文密码，仅返回 `hasPassword`）、最近 20 条备份记录及当前 `data.db` 体积。 |
 | `POST /api/ktab/admin/webdav/config` | 管理员 | 校验并保存 WebDAV 地址、远程目录、账号密码（留空保持原密码）、定时间隔与本地保留份数。 |
 | `POST /api/ktab/admin/webdav/test` | 管理员 | 通过容器内 `curl -X PROPFIND -H "Depth: 0"`（兼容 `OPTIONS` 回退）实测 WebDAV 连通性与凭据。 |
-| `POST /api/ktab/admin/webdav/backup` | 管理员 | 调用 `$app.createBackup(null, fileName)` 生成在线一致的 SQLite ZIP 快照，经 `MKCOL` 自动建目录并用 `curl -T` 字节级无损 `PUT` 上传至 WebDAV，同时按 `keep_local_count` 自动清理旧本地快照。 |
+| `POST /api/ktab/admin/webdav/backup` | 管理员 | 通过 `$app.store()` 备份互斥锁保护并发（防 Cron 与手动备份同秒冲突），调用 `$app.createBackup(ctx, fileName)` 生成在线一致的 SQLite ZIP 快照，经 `MKCOL` 自动建目录并用 `curl -T` 字节级无损 `PUT` 上传至 WebDAV，同时按 `keep_local_count` 自动清理旧本地快照。 |
 | `POST /api/ktab/admin/sqlite/download` | 管理员 | 即时生成 SQLite ZIP 快照并通过 `e.fileFS` 流式下载到本地。 |
 | `cronAdd("ktab_webdav_auto_backup", "0 * * * *")` | 服务端定时 | 每小时检查 `enabled && auto_interval_hours > 0`，超过设定间隔自动执行一次 SQLite → WebDAV 快照备份。 |
 
@@ -187,8 +187,8 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | `GET /api/ktab/auth/agent-tokens` | 用户登录（`$apis.requireAuth()`） | 仅返回当前登录用户名下的令牌元数据（`name`/`tokenPrefix`/`created`/`lastUsedAt`/`expiresAtMs`/`expired`），绝不返回明文或哈希。 |
 | `POST /api/ktab/auth/agent-tokens` | 用户登录（`$apis.requireAuth()`） | 生成高熵 `ktab_pat_<40 chars>` 令牌（单用户上限 20 个，支持可选有效期），仅在本次 `201` 响应一次性返回明文 `token`。 |
 | `DELETE /api/ktab/auth/agent-tokens/{id}` | 用户登录（`$apis.requireAuth()`） | 校验 `rec.user === e.auth.id`（跨用户 ID 统一返回 `404`），立即删除记录完成吊销。 |
-| `GET /api/ktab/agent/workspace` | `Bearer ktab_pat_...` | 严格限定在令牌所属用户作用域，读取当前活跃分组、节点、多环境、底部 Dock 固定项及 116 款内置 `brandIcons`（支持 `?icons=none` 精简回读）。 |
-| `POST /api/ktab/agent/apply` | `Bearer ktab_pat_...` | 声明式幂等增删改分组、节点、多环境与 Dock 固定，自动匹配 116 款内置品牌图标（未命中回退 L4 首字徽章），软删除统一写 Tombstone（`deleted_at_ms = updated_at_ms = now`）并实时触发 SSE。内置**七重防数据损毁机制**：① 跨用户 ID 强制 `403` 拦截；② 默认 `mode: "merge"` 未列出分组/节点/已上传自定义图标/壁纸/Dock 100% 原样保留；③ 禁止复用已软删除 Tombstone ID（防客户端 `tombstoneWins` 吞没新建项）；④ 非空分组删除未传 `cascadeDeleteBookmarks: true` 强制 `409` 拦截；⑤ 严禁删至 `0` 个活跃分组；⑥ `mode: "sync"` 或 `pruneBookmarks: true` 隐式软删除 `>= 3` 节点、`>= 50%` 节点或非空分组且未传 `confirmMassDelete: true` 时在落库前 `409 MASS_DELETE_CIRCUIT_BREAKER` 熔断并返回 `impactPreview`；⑦ `dryRun: true` 零写入预演 + `app.runInTransaction` 原子提交。 |
+| `GET /api/ktab/agent/workspace` | `Bearer ktab_pat_...` | 严格限定在令牌所属用户作用域，读取当前活跃分组、只读 `folders` 摘要、Link（含只读 `folderId` 与多环境）、底部 Dock 固定项及 116 款内置 `brandIcons`（支持 `?icons=none` 精简回读）；Lucky 同机回环反代下结合首跳转发 IP 或脱敏 Token 哈希前缀分桶限流防误连坐。 |
+| `POST /api/ktab/agent/apply` | `Bearer ktab_pat_...` | 声明式幂等增删改分组、Link、多环境与 Dock 固定（上限 `<= 16` 项，超限返回 `400`），落盘阶段自动同步清洗 `user_settings.appearance` 中的孤儿 `folders` 与 `gridPositions`，自动匹配 116 款内置品牌图标（未命中回退 L4 首字徽章），软删除统一写 Tombstone（`deleted_at_ms = updated_at_ms = now`）并实时触发 SSE。内置**七重防数据损毁机制**：① 跨用户 ID 强制 `403` 拦截；② 默认 `mode: "merge"` 未列出分组/Link/文件夹/已上传自定义图标/壁纸/Dock 100% 原样保留；③ 禁止复用已软删除 Tombstone ID（防客户端 `tombstoneWins` 吞没新建项）；④ 非空分组删除未传 `cascadeDeleteBookmarks: true` 强制 `409` 拦截；⑤ 严禁删至 `0` 个活跃分组；⑥ `mode: "sync"` 或 `pruneBookmarks: true` 隐式软删除 `>= 3` 项、`>= 50%` 项或非空分组且未传 `confirmMassDelete: true` 时在落库前 `409 MASS_DELETE_CIRCUIT_BREAKER` 熔断并返回 `impactPreview`；⑦ `dryRun: true` 零写入预演 + `app.runInTransaction` 原子提交。 |
 
 ---
 

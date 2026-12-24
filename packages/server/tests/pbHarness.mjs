@@ -64,7 +64,7 @@ function findSymlinksRecursive(rootDir) {
  * Intentionally omits Node-only globals (`Buffer`, `URL`, `TextEncoder`, `atob`, `btoa`, `crypto`)
  * so any accidental non-Goja API usage fails unit tests immediately!
  */
-export function loadGojaHook(filename) {
+export function loadGojaHook(filename, extraGlobals = {}) {
   const fullPath = path.join(HOOKS_DIR, filename);
   const code = fs.readFileSync(fullPath, "utf8");
   const mod = { exports: {} };
@@ -81,6 +81,7 @@ export function loadGojaHook(filename) {
       if (Buffer.isBuffer(val)) return val.toString("utf8");
       return String(val ?? "");
     },
+    ...extraGlobals,
   };
   const wrapped = `(function(module, exports) {\n${code}\n})`;
   const fn = vm.runInNewContext(wrapped, sandbox, { filename: fullPath });
@@ -200,7 +201,11 @@ export class MockRecord {
   }
 }
 
-export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
+export function createMockPbEnv({
+  curlHandler,
+  getentHandler,
+  envOverrides = {},
+} = {}) {
   installGojaGlobals();
   const tmpDir = fs.mkdtempSync(path.join(SANDBOX_TMP, "ktab-pb-test-"));
   const dataDbPath = path.join(tmpDir, "data.db");
@@ -283,8 +288,20 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
       let list = [...(tables.get(colName) || [])];
       if (filter === "enabled = true") {
         list = list.filter((r) => r.getBool("enabled"));
-      } else if (typeof filter === "string" && filter.includes("user = {:uid}") && params && params.uid !== undefined) {
+      } else if (
+        typeof filter === "string" &&
+        filter.includes("user = {:uid}") &&
+        params &&
+        params.uid !== undefined
+      ) {
         list = list.filter((r) => r.getString("user") === String(params.uid));
+      } else if (
+        typeof filter === "string" &&
+        filter.includes("user = {:user}") &&
+        params &&
+        params.user !== undefined
+      ) {
+        list = list.filter((r) => r.getString("user") === String(params.user));
       }
       if (typeof sort === "string" && sort.startsWith("sort_order")) {
         list.sort((a, b) => a.getFloat("sort_order") - b.getFloat("sort_order"));
@@ -388,6 +405,10 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
             const links = findSymlinksRecursive(args[0]);
             return Array.from(Buffer.from(links.join("\n"), "utf8"));
           }
+          if (bin === "getent" && typeof getentHandler === "function") {
+            const out = getentHandler(args);
+            return Array.from(Buffer.from(String(out ?? ""), "utf8"));
+          }
           if (bin === "curl") {
             const out = curlHandler ? curlHandler(args) : "201";
             return Array.from(Buffer.from(String(out), "utf8"));
@@ -420,7 +441,14 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
     },
   };
 
-  function makeEvent({ auth = null, body = {}, pathParams = {}, headers = {}, query = {} } = {}) {
+  function makeEvent({
+    auth = null,
+    body = {},
+    pathParams = {},
+    headers = {},
+    query = {},
+    realIP = "",
+  } = {}) {
     const resHeaders = new Map();
     const res = {
       status: 0,
@@ -430,6 +458,9 @@ export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
     };
     const e = {
       auth,
+      realIP() {
+        return realIP;
+      },
       request: {
         context() {
           return { __goContext: "http_request" };

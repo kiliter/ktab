@@ -61,6 +61,9 @@ export type PasskeyPopupMessage =
 
 const VALID_NONCE_RE = /^[0-9a-f]{16,64}$/i;
 
+/** 模块级单活清理钩子，防止复用同名窗口 ktab_passkey_auth_popup 时旧调用的监听器与轮询定时器堆积 */
+let activePopupAbort: (() => void) | null = null;
+
 export function generatePopupNonce(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     const bytes = new Uint8Array(16);
@@ -140,6 +143,13 @@ export function openPasskeyTopLevelPopup<TMode extends PasskeyPopupMode>(
     return Promise.reject(new Error('当前环境不支持浏览器窗口操作'));
   }
 
+  // 新调用开始前主动终止上一轮未决的同名小窗监听与定时器
+  if (activePopupAbort) {
+    const prevAbort = activePopupAbort;
+    activePopupAbort = null;
+    prevAbort();
+  }
+
   const targetOrigin = window.location.origin;
   const nonce = generatePopupNonce();
   const popupUrl = buildPasskeyPopupUrl(targetOrigin, payload.mode, nonce);
@@ -163,8 +173,12 @@ export function openPasskeyTopLevelPopup<TMode extends PasskeyPopupMode>(
 
     const cleanup = () => {
       window.removeEventListener('message', handleMessage);
+      window.removeEventListener('pagehide', handlePageHide);
       window.clearInterval(closedTimer);
       window.clearTimeout(maxTimeoutTimer);
+      if (activePopupAbort === abortCurrent) {
+        activePopupAbort = null;
+      }
     };
 
     const finishResolve = (
@@ -181,6 +195,20 @@ export function openPasskeyTopLevelPopup<TMode extends PasskeyPopupMode>(
       settled = true;
       cleanup();
       reject(err);
+    };
+
+    const abortCurrent = () => {
+      finishReject(new Error('已发起新的通行密钥验证请求'));
+    };
+    activePopupAbort = abortCurrent;
+
+    const handlePageHide = () => {
+      try {
+        if (!popupWin.closed) popupWin.close();
+      } catch {
+        // ignore close restriction
+      }
+      finishReject(new Error('原标签页已离开，通行密钥验证已取消'));
     };
 
     const handleMessage = (event: MessageEvent) => {
@@ -218,6 +246,7 @@ export function openPasskeyTopLevelPopup<TMode extends PasskeyPopupMode>(
     };
 
     window.addEventListener('message', handleMessage);
+    window.addEventListener('pagehide', handlePageHide);
 
     const closedTimer = window.setInterval(() => {
       if (popupWin.closed) {

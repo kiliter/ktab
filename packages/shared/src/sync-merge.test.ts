@@ -4,10 +4,12 @@ import {
   compactTombstones,
   filterActiveRecords,
   isTombstoned,
+  mergeAppearanceOnConflict,
   mergeRecordsLWW,
   mergeSingleRecordLWW,
+  sanitizeAppearanceReferences,
 } from './sync-merge.js';
-import type { BookmarkRecord, GroupRecord, SyncEntity } from './schema.js';
+import type { AppearanceConfig, BookmarkRecord, GroupRecord, SyncEntity } from './schema.js';
 
 interface TestRecord extends SyncEntity {
   title: string;
@@ -298,5 +300,183 @@ describe('compactTombstones', () => {
     expect(records).toHaveLength(2);
     expect(compacted).toHaveLength(1);
     expect(compacted[0]?.id).toBe('keep00000000001');
+  });
+});
+
+function makeBaseAppearance(overrides?: Partial<AppearanceConfig>): AppearanceConfig {
+  return {
+    wallpaperPreset: 'pure-prism',
+    customWallpaperUrl: null,
+    wallpaperBlur: 0,
+    wallpaperScrim: 0.1,
+    glassBlur: 16,
+    glassOpacity: 0.65,
+    haloIntensity: 0.25,
+    gridColumns: 14,
+    showClock: true,
+    showSeconds: true,
+    showCalendar: true,
+    showGridOverlay: false,
+    showBottomDock: true,
+    compactCard: false,
+    openInNewTab: true,
+    autoFocusSearch: false,
+    hoverIntensity: 'vivid',
+    defaultEngineId: 'google',
+    ...overrides,
+  };
+}
+
+describe('mergeAppearanceOnConflict & sanitizeAppearanceReferences', () => {
+  it('merges unsynced local folders and gridPositions when remote updated dockBookmarkIds', () => {
+    const baseSyncAtMs = 1000;
+    const localApp = makeBaseAppearance({
+      dockBookmarkIds: ['bm0000000000001'],
+      folders: [
+        {
+          id: 'fld_old_deleted1',
+          groupId: 'grp000000000001',
+          title: 'Old Folder Deleted Remotely',
+          cols: 4,
+          rows: 2,
+          bookmarkIds: [],
+          sortOrder: 500,
+          updatedAtMs: 800, // <= baseSyncAtMs, deleted remotely -> must not resurrect
+        },
+        {
+          id: 'fld_shared_00001',
+          groupId: 'grp000000000001',
+          title: 'Locally Renamed Folder',
+          cols: 4,
+          rows: 3,
+          bookmarkIds: ['bm0000000000001'],
+          sortOrder: 1000,
+          updatedAtMs: 1500, // newer than remote copy (900)
+        },
+        {
+          id: 'fld_local_new001',
+          groupId: 'grp000000000001',
+          title: 'Offline New Folder',
+          cols: 2,
+          rows: 2,
+          bookmarkIds: ['bm0000000000002'],
+          sortOrder: 2000,
+          updatedAtMs: 1600, // > baseSyncAtMs -> must be preserved!
+        },
+      ],
+      gridPositions: {
+        'folder-item:fld_old_deleted1': { col: 0, row: 0 },
+        'folder-item:fld_local_new001': { col: 4, row: 1 },
+        bm0000000000003: { col: 2, row: 0 },
+      },
+    });
+
+    const remoteApp = makeBaseAppearance({
+      dockBookmarkIds: ['bm0000000000001', 'bm0000000000003'],
+      folders: [
+        {
+          id: 'fld_shared_00001',
+          groupId: 'grp000000000001',
+          title: 'Stale Folder Title',
+          cols: 4,
+          rows: 2,
+          bookmarkIds: [],
+          sortOrder: 1000,
+          updatedAtMs: 900,
+        },
+      ],
+      gridPositions: {
+        'folder-item:fld_shared_00001': { col: 0, row: 2 },
+      },
+    });
+
+    const { appearance: merged, hasLocalAdditions } = mergeAppearanceOnConflict(
+      localApp,
+      1600,
+      remoteApp,
+      baseSyncAtMs
+    );
+
+    expect(hasLocalAdditions).toBe(true);
+    expect(merged.dockBookmarkIds).toEqual(['bm0000000000001', 'bm0000000000003']);
+    expect(merged.folders?.map((f) => f.id)).toEqual(['fld_shared_00001', 'fld_local_new001']);
+    expect(merged.folders?.[0]?.title).toBe('Locally Renamed Folder');
+    expect(merged.gridPositions).toEqual({
+      'folder-item:fld_local_new001': { col: 4, row: 1 },
+      'folder-item:fld_shared_00001': { col: 0, row: 2 },
+      bm0000000000003: { col: 2, row: 0 },
+    });
+  });
+
+  it('sanitizes orphan folders, deleted/cross-group bookmarks, gridPositions, and dockBookmarkIds', () => {
+    const dirtyApp = makeBaseAppearance({
+      dockBookmarkIds: ['bm_alive_grp1', 'bm_deleted', 'bm_moved_to_grp2'],
+      folders: [
+        {
+          id: 'fld_grp1',
+          groupId: 'grp1',
+          title: 'Group 1 Folder',
+          cols: 4,
+          rows: 2,
+          bookmarkIds: ['bm_in_folder', 'bm_deleted', 'bm_moved_to_grp2'],
+          sortOrder: 1000,
+          updatedAtMs: 1000,
+        },
+        {
+          id: 'fld_deleted_grp',
+          groupId: 'grp_deleted',
+          title: 'Ghost Folder',
+          cols: 4,
+          rows: 2,
+          bookmarkIds: [],
+          sortOrder: 2000,
+          updatedAtMs: 1000,
+        },
+      ],
+      gridPositions: {
+        'folder-item:fld_grp1': { col: 0, row: 0 },
+        'folder-item:fld_deleted_grp': { col: 5, row: 0 },
+        bm_alive_grp1: { col: 4, row: 0 },
+        bm_in_folder: { col: 1, row: 1 },
+        bm_deleted: { col: 2, row: 1 },
+        bm_moved_to_grp2: { col: 3, row: 1 },
+      },
+    });
+
+    const sanitized = sanitizeAppearanceReferences(dirtyApp, {
+      activeGroups: [{ id: 'grp1' }, { id: 'grp2' }],
+      activeBookmarks: [
+        { id: 'bm_alive_grp1', groupId: 'grp1' },
+        { id: 'bm_in_folder', groupId: 'grp1' },
+        { id: 'bm_moved_to_grp2', groupId: 'grp2' },
+      ],
+      previousBookmarks: [
+        { id: 'bm_alive_grp1', groupId: 'grp1' },
+        { id: 'bm_in_folder', groupId: 'grp1' },
+        { id: 'bm_moved_to_grp2', groupId: 'grp1' },
+      ],
+    });
+
+    expect(sanitized.changed).toBe(true);
+    expect(sanitized.appearance.dockBookmarkIds).toEqual(['bm_alive_grp1', 'bm_moved_to_grp2']);
+    expect(sanitized.appearance.folders).toHaveLength(1);
+    expect(sanitized.appearance.folders?.[0]?.id).toBe('fld_grp1');
+    expect(sanitized.appearance.folders?.[0]?.bookmarkIds).toEqual(['bm_in_folder']);
+    expect(sanitized.appearance.gridPositions).toEqual({
+      'folder-item:fld_grp1': { col: 0, row: 0 },
+      bm_alive_grp1: { col: 4, row: 0 },
+    });
+
+    // Idempotent second pass preserves exact object reference
+    const secondPass = sanitizeAppearanceReferences(sanitized.appearance, {
+      activeGroups: [{ id: 'grp1' }, { id: 'grp2' }],
+      activeBookmarks: [
+        { id: 'bm_alive_grp1', groupId: 'grp1' },
+        { id: 'bm_in_folder', groupId: 'grp1' },
+        { id: 'bm_moved_to_grp2', groupId: 'grp2' },
+      ],
+    });
+    expect(secondPass.changed).toBe(false);
+    expect(secondPass.appearance).toBe(sanitized.appearance);
   });
 });

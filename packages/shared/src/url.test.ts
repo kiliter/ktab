@@ -6,6 +6,7 @@ import {
   decodeHtmlEntities,
   deriveFallbackLetters,
   formatShortHost,
+  inferEnvTone,
   normalizeHttpUrl,
 } from './url.js';
 
@@ -65,6 +66,33 @@ describe('deriveFallbackLetters', () => {
     expect(deriveFallbackLetters('   ', 'https://www.notion.so/workspace')).toBe('NO');
     expect(deriveFallbackLetters('---', 'http://192.168.1.10:5000')).toBe('19');
     expect(deriveFallbackLetters('', '')).toBe('KT');
+  });
+});
+
+describe('inferEnvTone', () => {
+  it('maps environment labels consistently across Web, Extension, and Server Agent API', () => {
+    expect(inferEnvTone('生产')).toBe('emerald');
+    expect(inferEnvTone('线上正式 (Prod)')).toBe('emerald');
+    expect(inferEnvTone('公网主站')).toBe('emerald');
+    expect(inferEnvTone('LIVE')).toBe('emerald');
+
+    expect(inferEnvTone('灰度')).toBe('amber');
+    expect(inferEnvTone('预发 Staging')).toBe('amber');
+    expect(inferEnvTone('准生产 pre')).toBe('amber');
+
+    expect(inferEnvTone('测试')).toBe('violet');
+    expect(inferEnvTone('UAT 验收')).toBe('violet');
+    expect(inferEnvTone('QA 联调')).toBe('violet');
+
+    expect(inferEnvTone('开发')).toBe('indigo');
+    expect(inferEnvTone('Dev 环境')).toBe('indigo');
+
+    expect(inferEnvTone('本地')).toBe('cyan');
+    expect(inferEnvTone('内网 LAN')).toBe('cyan');
+    expect(inferEnvTone('局域网直连')).toBe('cyan');
+
+    expect(inferEnvTone('灾备归档')).toBe('slate');
+    expect(inferEnvTone('')).toBe('slate');
   });
 });
 

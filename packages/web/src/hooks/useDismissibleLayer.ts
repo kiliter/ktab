@@ -29,6 +29,8 @@ export function useDismissibleLayer(
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         dismissRef.current();
       }
     };

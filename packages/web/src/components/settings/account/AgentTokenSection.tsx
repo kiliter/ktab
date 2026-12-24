@@ -214,7 +214,7 @@ export const AgentTokenSection: React.FC<Props> = ({ userSession, onRequestConfi
           </div>
         ) : tokens.length === 0 ? (
           <div className="px-3 py-2.5 rounded-xl bg-white border border-dashed border-slate-200 text-[11px] text-slate-500">
-            当前账号暂未签发任何 Agent 访问令牌。生成后可配合 ktab-agent Skill 让本地 AI 自动编排分组、节点与多环境。
+            当前账号暂未签发任何 Agent 访问令牌。生成后可配合 ktab-agent Skill 让本地 AI 自动编排分组、Link、文件夹与多环境。
           </div>
         ) : (
           tokens.map((item) => (
@@ -317,7 +317,7 @@ export const AgentTokenSection: React.FC<Props> = ({ userSession, onRequestConfi
       )}
 
       <p className="text-[10.5px] text-slate-400 leading-relaxed">
-        令牌严格绑定当前账号隔离作用域（仅可读写本人名下的分组、节点、多环境与 Dock 固定项，无权修改账号密码或系统管理设置），支持配合本地 Skill 通过纯 curl 幂等编排工作台并经 SSE 实时同步至已打开页面。
+        令牌严格绑定当前账号隔离作用域（仅可读写本人名下的分组、Link、文件夹、多环境与 Dock 固定项，无权修改账号密码或系统管理设置），支持配合本地 Skill 通过纯 curl 幂等编排工作台并经 SSE 实时同步至已打开页面。
       </p>
     </div>
   );

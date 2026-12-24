@@ -57,7 +57,7 @@ routerUse((e) => {
   return e.next();
 });
 
-// 2. L3 站点元数据与 Favicon 抓取（需登录态）
+// 2. L3 站点元数据与 Favicon 抓取（需登录态，请求体上限 64KB）
 routerAdd(
   "POST",
   "/api/ktab/fetch-meta",
@@ -66,15 +66,25 @@ routerAdd(
     const { handleFetchMeta } = require(__hooks + "/ktab_meta.js");
     return handleFetchMeta(e, { http: $http, os: $os, lib });
   },
-  $apis.requireAuth()
+  $apis.requireAuth(),
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
 );
 
-// 3. WebAuthn Passkey 自定义路由（不限制 authenticatorAttachment）
-routerAdd("POST", "/api/ktab/auth/passkey/options", (e) => {
-  const lib = require(__hooks + "/ktab_lib.js");
-  const { handlePasskeyOptions } = require(__hooks + "/ktab_passkey.js");
-  return handlePasskeyOptions(e, { app: $app, os: $os, security: $security, lib });
-});
+// 3. WebAuthn Passkey 自定义路由（不限制 authenticatorAttachment，请求体上限 64KB）
+routerAdd(
+  "POST",
+  "/api/ktab/auth/passkey/options",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handlePasskeyOptions } = require(__hooks + "/ktab_passkey.js");
+    return handlePasskeyOptions(e, { app: $app, os: $os, security: $security, lib });
+  },
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
+);
 
 routerAdd(
   "POST",
@@ -90,16 +100,26 @@ routerAdd(
       lib,
     });
   },
-  $apis.requireAuth()
+  $apis.requireAuth(),
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
 );
 
-routerAdd("POST", "/api/ktab/auth/passkey/login", (e) => {
-  const lib = require(__hooks + "/ktab_lib.js");
-  const { handlePasskeyLogin } = require(__hooks + "/ktab_passkey.js");
-  return handlePasskeyLogin(e, { app: $app, os: $os, security: $security, lib });
-});
+routerAdd(
+  "POST",
+  "/api/ktab/auth/passkey/login",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handlePasskeyLogin } = require(__hooks + "/ktab_passkey.js");
+    return handlePasskeyLogin(e, { app: $app, os: $os, security: $security, lib });
+  },
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
+);
 
-// 4. TOTP 6 位动态口令自定义路由（RFC 6238 HMAC-SHA1，无 Email OTP）
+// 4. TOTP 6 位动态口令自定义路由（RFC 6238 HMAC-SHA1，无 Email OTP，请求体上限 64KB）
 routerAdd(
   "POST",
   "/api/ktab/auth/totp/setup",
@@ -114,14 +134,24 @@ routerAdd(
       lib,
     });
   },
-  $apis.requireAuth()
+  $apis.requireAuth(),
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
 );
 
-routerAdd("POST", "/api/ktab/auth/totp/verify", (e) => {
-  const lib = require(__hooks + "/ktab_lib.js");
-  const { handleTotpVerify } = require(__hooks + "/ktab_totp.js");
-  return handleTotpVerify(e, { app: $app, lib });
-});
+routerAdd(
+  "POST",
+  "/api/ktab/auth/totp/verify",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleTotpVerify } = require(__hooks + "/ktab_totp.js");
+    return handleTotpVerify(e, { app: $app, lib });
+  },
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
+);
 
 routerAdd(
   "POST",
@@ -131,7 +161,10 @@ routerAdd(
     const { handleTotpDisable } = require(__hooks + "/ktab_totp.js");
     return handleTotpDisable(e, { app: $app, lib });
   },
-  $apis.requireAuth()
+  $apis.requireAuth(),
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
 );
 
 // 5. 系统首次初始化与管理员专属用户管理（关闭公开自主注册）
@@ -141,11 +174,18 @@ routerAdd("GET", "/api/ktab/system/status", (e) => {
   return handleSystemStatus(e, { app: $app, lib });
 });
 
-routerAdd("POST", "/api/ktab/system/setup", (e) => {
-  const lib = require(__hooks + "/ktab_lib.js");
-  const { handleSystemSetup } = require(__hooks + "/ktab_admin.js");
-  return handleSystemSetup(e, { app: $app, RecordCtor: Record, lib });
-});
+routerAdd(
+  "POST",
+  "/api/ktab/system/setup",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleSystemSetup } = require(__hooks + "/ktab_admin.js");
+    return handleSystemSetup(e, { app: $app, RecordCtor: Record, lib });
+  },
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
+);
 
 routerAdd(
   "GET",
@@ -329,7 +369,10 @@ routerAdd(
       lib,
     });
   },
-  $apis.requireAuth()
+  $apis.requireAuth(),
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
 );
 
 routerAdd(
@@ -350,15 +393,22 @@ routerAdd("GET", "/api/ktab/agent/workspace", (e) => {
   return handleAgentGetWorkspace(e, { app: $app, lib, catalog });
 });
 
-routerAdd("POST", "/api/ktab/agent/apply", (e) => {
-  const lib = require(__hooks + "/ktab_lib.js");
-  const catalog = require(__hooks + "/ktab_brand_catalog.js");
-  const { handleAgentApply } = require(__hooks + "/ktab_agent.js");
-  return handleAgentApply(e, {
-    app: $app,
-    security: $security,
-    RecordCtor: Record,
-    lib,
-    catalog,
-  });
-});
+routerAdd(
+  "POST",
+  "/api/ktab/agent/apply",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const catalog = require(__hooks + "/ktab_brand_catalog.js");
+    const { handleAgentApply } = require(__hooks + "/ktab_agent.js");
+    return handleAgentApply(e, {
+      app: $app,
+      security: $security,
+      RecordCtor: Record,
+      lib,
+      catalog,
+    });
+  },
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(2097152)]
+    : [])
+);

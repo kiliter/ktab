@@ -131,7 +131,7 @@ export const AppearanceTab: React.FC<Props> = ({
                   />
                   {isCurrentTabWp && (
                     <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-[#171512]/90 text-[#F5E1A4] ring-1 ring-[#D4AF37]/50 text-[9.5px] font-semibold">
-                      当前 Tab
+                      当前分组
                     </span>
                   )}
                   {wallpaperGallery.length > 1 && !wp.url.startsWith('/wallpapers/') && (
@@ -162,7 +162,7 @@ export const AppearanceTab: React.FC<Props> = ({
                       onClick={() => onSetGroupWallpaper(activeGroupId, wp.url)}
                       className="px-1.5 py-0.5 rounded-md bg-[#F5ECDB] hover:bg-[#EFE2C9] text-[#7A5B22] text-[10px] font-semibold cursor-pointer"
                     >
-                      用此 Tab
+                      用于此分组
                     </button>
                     <button
                       type="button"
@@ -189,10 +189,10 @@ export const AppearanceTab: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 2. Per-Tab Individual Wallpaper Assignment */}
+      {/* 2. Per-Group Individual Wallpaper Assignment */}
       <div className="p-4 rounded-2xl bg-slate-50/85 border border-slate-200/70 space-y-2.5">
         <div className="text-xs font-bold text-slate-900">
-          不同 Tab 分组独立背景图
+          不同分组独立背景图
         </div>
         <div className="space-y-2">
           {groups.map((g) => {
@@ -323,7 +323,16 @@ export const AppearanceTab: React.FC<Props> = ({
           </span>
           <button
             type="button"
-            onClick={() => onChangeConfig(DEFAULT_APPEARANCE)}
+            onClick={() =>
+              onChangeConfig({
+                ...config,
+                wallpaperBlur: DEFAULT_APPEARANCE.wallpaperBlur,
+                wallpaperScrim: DEFAULT_APPEARANCE.wallpaperScrim,
+                glassBlur: DEFAULT_APPEARANCE.glassBlur,
+                glassOpacity: DEFAULT_APPEARANCE.glassOpacity,
+                haloIntensity: DEFAULT_APPEARANCE.haloIntensity,
+              })
+            }
             className="text-[11px] font-semibold text-[#786852] hover:text-[#9A7226] inline-flex items-center gap-1 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />

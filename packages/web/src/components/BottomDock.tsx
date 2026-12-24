@@ -280,8 +280,11 @@ export const BottomDock: React.FC<Props> = React.memo(
       if (!openEnvItem) return;
       const envs = openEnvItem.environments ?? [];
       const onKey = (e: KeyboardEvent) => {
+        if (e.defaultPrevented) return;
         if (isEditableTarget(e.target)) return;
         if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
           setOpenEnvItem(null);
           return;
         }

@@ -31,8 +31,75 @@ function parseCurlResponseHeaders(rawHeaderBlock) {
 }
 
 /**
- * 使用容器内置 curl（禁用 -L 自动跟随，开启 --globoff 与 --max-filesize 硬上限）执行逐跳手动重定向抓取，
- * 每跳均强制重新运行 lib.validateSafeUrl()，彻底阻断 302 跳转内网/云元数据 SSRF 与大文件 OOM。
+ * 在支持 getent ahosts 的容器环境下执行 DNS 预解析校验（拦截指向 127.0.0.1 / 169.254.169.254 / 私网的 DNS SSRF）
+ * 并返回 curl --resolve 绑定参数彻底阻断 DNS Rebinding；若运行环境无 getent（如 macOS 宿主机或测试 mock），
+ * 优雅回退返回空串以继续执行既有 validateSafeUrl + curl 抓取流程。
+ */
+function resolveAndValidateHostDns(parsedUrl, os, lib) {
+  if (!parsedUrl || !parsedUrl.hostname || !os || typeof os.cmd !== "function") {
+    return "";
+  }
+  const host = String(parsedUrl.hostname || "")
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
+  if (!host || host.indexOf(":") !== -1 || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    return "";
+  }
+
+  let rawOut = "";
+  try {
+    rawOut = toString(os.cmd("getent", "ahosts", host).output());
+  } catch (err) {
+    if (err && err.name === "SsrfRedirectError") throw err;
+    return "";
+  }
+
+  const lines = String(rawOut || "").split(/\r?\n/);
+  const seenIps = Object.create(null);
+  const validIpv4s = [];
+  const validIpv6s = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const ipToken = line.split(/\s+/)[0];
+    if (!ipToken || seenIps[ipToken]) continue;
+    seenIps[ipToken] = true;
+
+    const isV6 = ipToken.indexOf(":") !== -1;
+    const probeUrl = isV6
+      ? "http://[" + ipToken + "]/"
+      : "http://" + ipToken + "/";
+    const ipCheck = lib.validateSafeUrl(probeUrl);
+    if (!ipCheck.ok) {
+      throw new SsrfRedirectError(
+        "目标域名 DNS 解析指向受限的私有或本地网络地址"
+      );
+    }
+    if (isV6) {
+      validIpv6s.push(ipToken);
+    } else {
+      validIpv4s.push(ipToken);
+    }
+  }
+
+  const pinnedIp =
+    validIpv4s.length > 0
+      ? validIpv4s[0]
+      : validIpv6s.length > 0
+      ? "[" + validIpv6s[0] + "]"
+      : "";
+  if (!pinnedIp) return "";
+
+  const effectivePort =
+    parsedUrl.port || (parsedUrl.protocol === "https:" ? "443" : "80");
+  return host + ":" + effectivePort + ":" + pinnedIp;
+}
+
+/**
+ * 使用容器内置 curl（禁用 -L 自动跟随，强制 --proto "=http,https"，开启 --globoff 与 --max-filesize 硬上限）
+ * 执行逐跳手动重定向抓取，每跳均强制重新运行 lib.validateSafeUrl() 与可选 getent DNS 锁定，彻底阻断 SSRF / DNS Rebinding 与大文件 OOM。
  */
 function safeFetchViaCurl(initialParsed, options, os, lib) {
   if (!os || typeof os.cmd !== "function" || typeof os.tempDir !== "function") {
@@ -54,8 +121,11 @@ function safeFetchViaCurl(initialParsed, options, os, lib) {
     const bodyFile = tmpBase + "_" + hop + ".body";
 
     try {
+      const resolveEntry = resolveAndValidateHostDns(currentParsed, os, lib);
       const args = [
         "--globoff",
+        "--proto",
+        "=http,https",
         "-sS",
         "--max-time",
         String(timeoutSec),
@@ -66,6 +136,9 @@ function safeFetchViaCurl(initialParsed, options, os, lib) {
         "-o",
         bodyFile,
       ];
+      if (resolveEntry) {
+        args.push("--resolve", resolveEntry);
+      }
       const hdrs = options.headers || {};
       const keys = Object.keys(hdrs);
       for (let i = 0; i < keys.length; i++) {
@@ -131,16 +204,11 @@ function safeFetchViaCurl(initialParsed, options, os, lib) {
 
 function fetchIconAsDataUrl(iconUrl, timeoutSec, ctx) {
   if (!iconUrl) return "";
-  const { http, os, lib } = ctx;
+  const { os, lib } = ctx;
   const iconCheck = lib.validateSafeUrl(iconUrl);
   if (!iconCheck.ok) return "";
 
   try {
-    let statusCode = 0;
-    let ct = "";
-    let bodyBytes = null;
-    let finalHref = iconCheck.parsed.href;
-
     const curlRes = safeFetchViaCurl(
       iconCheck.parsed,
       {
@@ -155,29 +223,14 @@ function fetchIconAsDataUrl(iconUrl, timeoutSec, ctx) {
       lib
     );
 
-    if (curlRes) {
-      statusCode = curlRes.statusCode;
-      ct = String(curlRes.headers["content-type"] || "");
-      bodyBytes = curlRes.bodyBytes;
-      finalHref = curlRes.finalParsed.href;
-    } else if (http && typeof http.send === "function") {
-      const iconRes = http.send({
-        url: iconCheck.parsed.href,
-        method: "GET",
-        headers: {
-          "User-Agent": "ktab-icon-fetcher/1.0",
-          Accept: "image/*,*/*;q=0.8",
-        },
-        timeout: Math.min(timeoutSec, 5),
-      });
-      statusCode = iconRes.statusCode;
-      const rawCt =
-        (iconRes.headers &&
-          (iconRes.headers["Content-Type"] || iconRes.headers["content-type"])) ||
-        "";
-      ct = Array.isArray(rawCt) ? String(rawCt[0] || "") : String(rawCt);
-      bodyBytes = iconRes.body;
+    if (!curlRes) {
+      return "";
     }
+
+    const statusCode = curlRes.statusCode;
+    const ct = String(curlRes.headers["content-type"] || "");
+    const bodyBytes = curlRes.bodyBytes;
+    const finalHref = curlRes.finalParsed.href;
 
     if (
       statusCode < 200 ||
@@ -194,10 +247,11 @@ function fetchIconAsDataUrl(iconUrl, timeoutSec, ctx) {
     if (mime === "text/html" || mime === "application/xhtml+xml") {
       return "";
     }
+    // 头部嗅探窗口扩至 1024B，兼容带长 XML 版权注释头的合法矢量 SVG
     const headBytes = Array.isArray(bodyBytes)
-      ? bodyBytes.slice(0, 256)
+      ? bodyBytes.slice(0, 1024)
       : typeof bodyBytes.subarray === "function"
-      ? Array.from(bodyBytes.subarray(0, 256))
+      ? Array.from(bodyBytes.subarray(0, 1024))
       : [];
     const headStr = lib.bytesToUtf8(headBytes).trim().toLowerCase();
     if (
@@ -294,10 +348,6 @@ function handleFetchMeta(e, ctx) {
       "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     };
 
-    let statusCode = 0;
-    let rawHtml = "";
-    let finalParsed = check.parsed;
-
     const curlRes = safeFetchViaCurl(
       check.parsed,
       {
@@ -309,20 +359,13 @@ function handleFetchMeta(e, ctx) {
       lib
     );
 
-    if (curlRes) {
-      statusCode = curlRes.statusCode;
-      rawHtml = toString(curlRes.bodyBytes);
-      finalParsed = curlRes.finalParsed;
-    } else if (ctx.http && typeof ctx.http.send === "function") {
-      const res = ctx.http.send({
-        url: check.parsed.href,
-        method: "GET",
-        headers: reqHeaders,
-        timeout: timeoutSec,
-      });
-      statusCode = res.statusCode;
-      rawHtml = res.raw || "";
+    if (!curlRes) {
+      throw new Error("Curl runtime unavailable");
     }
+
+    const statusCode = curlRes.statusCode;
+    const rawHtml = toString(curlRes.bodyBytes);
+    const finalParsed = curlRes.finalParsed;
 
     if (statusCode >= 200 && statusCode < 300) {
       const meta = lib.extractHtmlMeta(rawHtml, finalParsed);
@@ -338,9 +381,6 @@ function handleFetchMeta(e, ctx) {
         const mfCheck = lib.validateSafeUrl(meta.manifestUrl);
         if (mfCheck.ok) {
           try {
-            let mfStatus = 0;
-            let mfRaw = "";
-            let mfFinalParsed = mfCheck.parsed;
             const mfRes = safeFetchViaCurl(
               mfCheck.parsed,
               {
@@ -351,41 +391,31 @@ function handleFetchMeta(e, ctx) {
               ctx.os,
               lib
             );
-            if (mfRes) {
-              mfStatus = mfRes.statusCode;
-              mfRaw = toString(mfRes.bodyBytes);
-              mfFinalParsed = mfRes.finalParsed;
-            } else if (ctx.http && typeof ctx.http.send === "function") {
-              const httpMf = ctx.http.send({
-                url: mfCheck.parsed.href,
-                method: "GET",
-                headers: { Accept: "application/manifest+json,application/json,*/*" },
-                timeout: Math.min(timeoutSec, 4),
-              });
-              mfStatus = httpMf.statusCode;
-              mfRaw = httpMf.raw || "";
-            }
-            if (mfStatus >= 200 && mfStatus < 300 && mfRaw) {
-              const mfIcons = lib.extractManifestIconCandidates(
-                mfRaw,
-                mfFinalParsed
-              );
-              if (mfIcons.length > 0) {
-                const merged = [];
-                const seen = Object.create(null);
-                for (let i = 0; i < mfIcons.length; i++) {
-                  if (!seen[mfIcons[i].url]) {
-                    seen[mfIcons[i].url] = true;
-                    merged.push(mfIcons[i].url);
+            if (mfRes && mfRes.statusCode >= 200 && mfRes.statusCode < 300) {
+              const mfRaw = toString(mfRes.bodyBytes);
+              const mfFinalParsed = mfRes.finalParsed;
+              if (mfRaw) {
+                const mfIcons = lib.extractManifestIconCandidates(
+                  mfRaw,
+                  mfFinalParsed
+                );
+                if (mfIcons.length > 0) {
+                  const merged = [];
+                  const seen = Object.create(null);
+                  for (let i = 0; i < mfIcons.length; i++) {
+                    if (!seen[mfIcons[i].url]) {
+                      seen[mfIcons[i].url] = true;
+                      merged.push(mfIcons[i].url);
+                    }
                   }
-                }
-                for (let i = 0; i < candidateUrls.length; i++) {
-                  if (!seen[candidateUrls[i]]) {
-                    seen[candidateUrls[i]] = true;
-                    merged.push(candidateUrls[i]);
+                  for (let i = 0; i < candidateUrls.length; i++) {
+                    if (!seen[candidateUrls[i]]) {
+                      seen[candidateUrls[i]] = true;
+                      merged.push(candidateUrls[i]);
+                    }
                   }
+                  candidateUrls = merged;
                 }
-                candidateUrls = merged;
               }
             }
           } catch (_) {

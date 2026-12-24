@@ -1,8 +1,8 @@
 import {
   deriveFallbackLetters,
   formatShortHost,
+  inferEnvTone,
   isValidPbId,
-  type ProjectEnvTone,
 } from '@ktab/shared';
 import { captureFaviconL2, type CapturedFaviconResult } from '../image.js';
 import { createPocketBaseBookmark, fetchPocketBaseGroups } from '../pocketbase.js';
@@ -45,6 +45,7 @@ const setupFeedbackEl = document.getElementById('setup-feedback') as HTMLDivElem
 let activeTabUrl = '';
 let activeAuth: ExtensionAuthState | null = null;
 let capturedIcon: CapturedFaviconResult = { ok: false, sourceTag: 'L4 首字徽章' };
+let pendingIconCapture: Promise<CapturedFaviconResult> | null = null;
 let userEditedGroupSelection = false;
 let closeWindowTimer: number | null = null;
 
@@ -165,16 +166,22 @@ async function initPopup(): Promise<void> {
   renderIconPreview(undefined, initialTitle);
 
   // Decoupled pipelines: upgrade 32px tab favicon to HD SVG / 180x180 apple-touch-icon / 256px WebP without blocking PB groups
-  void captureFaviconL2(activeTabUrl, {
+  pendingIconCapture = captureFaviconL2(activeTabUrl, {
     size: 128,
     maxSize: 256,
     fallbackFavIconUrl: currentTab?.favIconUrl,
     allowHostFetch: true,
-  }).then((favResult) => {
-    capturedIcon = favResult;
-    iconSourceTagEl.textContent = favResult.sourceTag;
-    renderIconPreview(favResult.dataUrl, titleInputEl.value);
-  });
+  })
+    .then((favResult) => {
+      capturedIcon = favResult;
+      iconSourceTagEl.textContent = favResult.sourceTag;
+      renderIconPreview(favResult.dataUrl, titleInputEl.value);
+      return favResult;
+    })
+    .catch(() => capturedIcon)
+    .finally(() => {
+      pendingIconCapture = null;
+    });
 
   const prevSig = groupsSignature(activeAuth.groups);
   void fetchPocketBaseGroups(activeAuth).then(async (liveGroups) => {
@@ -192,15 +199,6 @@ async function initPopup(): Promise<void> {
   });
 }
 
-function inferEnvTone(label: string): ProjectEnvTone {
-  const normalized = label.trim().toLowerCase();
-  if (/测试|体验|test|qa|uat/.test(normalized)) return 'emerald';
-  if (/灰度|预发|预演|stage|staging|gray/.test(normalized)) return 'violet';
-  if (/内网|局域|本地|开发|lan|local|dev/.test(normalized)) return 'cyan';
-  if (/备份|归档|旧版|legacy|bak/.test(normalized)) return 'slate';
-  return 'amber';
-}
-
 captureFormEl.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!activeAuth || !isHttpUrl(activeTabUrl)) return;
@@ -210,13 +208,29 @@ captureFormEl.addEventListener('submit', async (event) => {
   const envLabel = envLabelInputEl.value.trim();
 
   if (!title) {
-    setFeedback(captureFeedbackEl, '请输入书签标题', 'error');
+    setFeedback(captureFeedbackEl, '请输入 Link 标题', 'error');
     return;
   }
 
   submitBtnEl.disabled = true;
   submitBtnEl.textContent = '正在同步到 ktab...';
   setFeedback(captureFeedbackEl, '', null);
+
+  if (pendingIconCapture) {
+    let raceTimer: number | null = null;
+    try {
+      await Promise.race([
+        pendingIconCapture,
+        new Promise<void>((resolve) => {
+          raceTimer = window.setTimeout(resolve, 1500);
+        }),
+      ]);
+    } finally {
+      if (raceTimer !== null) {
+        window.clearTimeout(raceTimer);
+      }
+    }
+  }
 
   try {
     await createPocketBaseBookmark({

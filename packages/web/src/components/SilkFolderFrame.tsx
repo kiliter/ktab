@@ -21,27 +21,15 @@ import type { BookmarkItem, WorkspaceFolder } from '../types';
 import type { WallpaperTone } from '../utils/wallpaperTone';
 import { BookmarkIcon } from './BookmarkIcon';
 import { ShortcutCard } from './ShortcutCard';
-
-export const FOLDER_DROPPABLE_PREFIX = 'folder:';
-export const FOLDER_SORTABLE_PREFIX = 'folder-item:';
-
-export function toFolderDroppableId(folderId: string): string {
-  return `${FOLDER_DROPPABLE_PREFIX}${folderId}`;
-}
-
-export function parseFolderDroppableId(rawId: string): string | null {
-  if (!rawId.startsWith(FOLDER_DROPPABLE_PREFIX)) return null;
-  return rawId.slice(FOLDER_DROPPABLE_PREFIX.length) || null;
-}
-
-export function toFolderSortableId(folderId: string): string {
-  return `${FOLDER_SORTABLE_PREFIX}${folderId}`;
-}
-
-export function parseFolderSortableId(rawId: string): string | null {
-  if (!rawId.startsWith(FOLDER_SORTABLE_PREFIX)) return null;
-  return rawId.slice(FOLDER_SORTABLE_PREFIX.length) || null;
-}
+export {
+  FOLDER_DROPPABLE_PREFIX,
+  FOLDER_SORTABLE_PREFIX,
+  parseFolderDroppableId,
+  parseFolderSortableId,
+  toFolderDroppableId,
+  toFolderSortableId,
+} from '../utils/freeGrid';
+import { toFolderDroppableId, toFolderSortableId } from '../utils/freeGrid';
 
 const ANIMATE_LAYOUT_CHANGES: AnimateLayoutChanges = (args) =>
   defaultAnimateLayoutChanges({ ...args, wasDragging: true });
@@ -177,6 +165,10 @@ const SilksongBorderSvg: React.FC<{
         <path
           d={`M ${w - 3} ${h - 8} C ${w - 17} ${h - 12}, ${w - 28} ${h - 14}, ${w - 41} ${h - 14} M ${w - 3} ${h - 8} C ${w - 9} ${h - 22}, ${w - 11} ${h - 33}, ${w - 11} ${h - 45}`}
         />
+        <path
+          d={`M ${w - 10} ${h - 14} C ${w - 18} ${h - 18}, ${w - 20} ${h - 24}, ${w - 14} ${h - 29} C ${w - 10} ${h - 32}, ${w - 7} ${h - 27}, ${w - 10} ${h - 22}`}
+          strokeWidth="1"
+        />
       </g>
 
       {/* 左右腰际微型纺锤尖饰 */}
@@ -291,8 +283,24 @@ export const DragOverlayFolder: React.FC<{
 
       <SilksongBorderSvg w={overlayW} h={overlayH} gradId={`silk-drag-${folder.id}`} />
 
-      {!isSingleRow && (
-        <div className="relative z-10 flex items-center justify-center gap-1.5 mb-1.5 min-h-[18px] shrink-0">
+      <div
+        className={`relative z-10 flex items-center justify-center shrink-0 ${
+          isSingleRow ? '-mt-2 mb-0.5 min-h-[16px]' : 'mb-1.5 min-h-[18px]'
+        }`}
+      >
+        <div
+          className={`inline-flex items-center gap-1.5 ${
+            isSingleRow ? 'px-2 py-0.5 rounded-full border' : ''
+          }`}
+          style={
+            isSingleRow
+              ? {
+                  background: 'rgba(var(--silk-veil-rgb), 0.86)',
+                  borderColor: 'var(--silk-soft)',
+                }
+              : undefined
+          }
+        >
           <GripHorizontal
             className="w-3.5 h-3.5 shrink-0 opacity-80"
             style={{ color: 'var(--silk-main)' }}
@@ -304,7 +312,7 @@ export const DragOverlayFolder: React.FC<{
             {folder.title}
           </span>
         </div>
-      )}
+      </div>
 
       <div
         className="relative z-10 flex-1 min-h-0 overflow-hidden grid gap-x-1.5 gap-y-1.5 justify-items-center content-start"
@@ -376,10 +384,15 @@ interface Props {
   onLaunchItem: (title: string, url: string, badge?: string) => void;
   onTileContextMenu: (e: React.MouseEvent, item: BookmarkItem) => void;
   onRenameFolder: (folderId: string, nextTitle: string) => void;
-  onResizeFolder: (folderId: string, cols: number, rows: number) => void;
+  onResizeFolder: (
+    folderId: string,
+    cols: number,
+    rows: number,
+    maxColsOverride?: number
+  ) => void;
   onToggleAccent: (folderId: string) => void;
   onDeleteFolder: (folderId: string) => void;
-  onQuickAddNode: () => void;
+  onQuickAddNode: (folderId: string) => void;
 }
 
 interface FrameSize {
@@ -438,6 +451,7 @@ const SilkFolderFrameInner: React.FC<Props> = ({
     clientY: 0,
   });
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   const [size, setSize] = useState<FrameSize>({ width: 320, height: 340 });
   const [previewDims, setPreviewDims] = useState<{ cols: number; rows: number } | null>(null);
@@ -488,14 +502,19 @@ const SilkFolderFrameInner: React.FC<Props> = ({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeCols, activeRows, effectiveColSpan, items.length, compact]);
+  }, []);
+
+  useEffect(
+    () => () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    },
+    []
+  );
 
   const itemIds = useMemo(() => items.map((b) => b.id), [items]);
   const totalSlots = Math.max(activeCols * activeRows, items.length);
   const emptyCount = Math.max(0, totalSlots - items.length);
-
-  const cellStepX = compact ? 74 : 84;
-  const cellStepY = compact ? 96 : 108;
 
   const cancelPendingRaf = useCallback(() => {
     if (rafIdRef.current !== null) {
@@ -588,10 +607,26 @@ const SilkFolderFrameInner: React.FC<Props> = ({
     (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       e.stopPropagation();
+      resizeCleanupRef.current?.();
+
       const startX = e.clientX;
       const startY = e.clientY;
       const baseCols = clampFolderCols(folder.cols);
       const baseRows = clampFolderRows(folder.rows);
+      const hostEl = surfaceRef.current ?? containerRef.current;
+      const cellStepX =
+        hostEl && baseCols > 0
+          ? Math.max(56, Math.round(hostEl.offsetWidth / baseCols))
+          : compact
+          ? 74
+          : 84;
+      const cellStepY =
+        hostEl && baseRows > 0
+          ? Math.max(72, Math.round(hostEl.offsetHeight / baseRows))
+          : compact
+          ? 96
+          : 108;
+
       let latestCols = baseCols;
       let latestRows = baseRows;
       setPreviewDims({ cols: baseCols, rows: baseRows });
@@ -608,21 +643,29 @@ const SilkFolderFrameInner: React.FC<Props> = ({
         }
       };
 
-      const onUp = () => {
+      const cleanupListeners = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
-        setPreviewDims(null);
-        if (latestCols !== baseCols || latestRows !== baseRows) {
-          onResizeFolder(folder.id, latestCols, latestRows);
+        if (resizeCleanupRef.current === cleanupListeners) {
+          resizeCleanupRef.current = null;
         }
       };
 
+      function onUp() {
+        cleanupListeners();
+        setPreviewDims(null);
+        if (latestCols !== baseCols || latestRows !== baseRows) {
+          onResizeFolder(folder.id, latestCols, latestRows, maxGridCols);
+        }
+      }
+
+      resizeCleanupRef.current = cleanupListeners;
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [folder.id, folder.cols, folder.rows, cellStepX, cellStepY, onResizeFolder]
+    [folder.id, folder.cols, folder.rows, compact, maxGridCols, onResizeFolder]
   );
 
   const commitTitle = useCallback(() => {
@@ -638,10 +681,15 @@ const SilkFolderFrameInner: React.FC<Props> = ({
   const { width: w, height: h } = size;
   const gradId = `silk-irid-${folder.id}`;
 
+  const clampedGridCol =
+    gridCol !== undefined
+      ? Math.max(0, Math.min(gridCol, Math.max(0, maxGridCols - effectiveColSpan)))
+      : undefined;
+
   const outerStyle: React.CSSProperties = {
     gridColumn:
-      gridCol !== undefined
-        ? `${gridCol + 1} / span ${effectiveColSpan}`
+      clampedGridCol !== undefined
+        ? `${clampedGridCol + 1} / span ${effectiveColSpan}`
         : `span ${effectiveColSpan} / span ${effectiveColSpan}`,
     gridRow:
       gridRow !== undefined
@@ -707,48 +755,68 @@ const SilkFolderFrameInner: React.FC<Props> = ({
         {/* 顶部标题栏：支持直接按住拖动整个文件夹 + 双击/点铅笔行内重命名 + 悬停微操作 */}
         <div
           title="按住拖动文件夹位置 · 双击标题重命名"
-          className={`relative z-10 flex items-center justify-center gap-1.5 shrink-0 ${
+          className={`relative z-10 flex items-center justify-center shrink-0 ${
             isSingleRow ? '-mt-2 mb-0.5 min-h-[16px]' : 'mb-1.5 min-h-[18px]'
           }`}
         >
-          <GripHorizontal
-            className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/folder:opacity-90 transition-opacity"
-            style={{ color: 'var(--silk-main)' }}
-          />
-
-          {editingTitle ? (
-            <input
-              ref={titleInputRef}
-              value={titleDraft}
-              maxLength={32}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onBlur={commitTitle}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') commitTitle();
-                if (e.key === 'Escape') {
-                  setTitleDraft(folder.title);
-                  setEditingTitle(false);
-                }
-              }}
-              className="w-24 text-center text-xs font-semibold rounded-md px-1.5 py-0.5 outline-none"
-              style={{
-                color: 'var(--silk-ink)',
-                background: 'rgba(var(--silk-veil-rgb), 0.88)',
-                border: '1px solid var(--silk-bright)',
-              }}
+          <div
+            className={`inline-flex items-center gap-1.5 ${
+              isSingleRow && !editingTitle ? 'px-2 py-0.5 rounded-full border' : ''
+            }`}
+            style={
+              isSingleRow && !editingTitle
+                ? {
+                    background: 'rgba(var(--silk-veil-rgb), 0.86)',
+                    borderColor: 'var(--silk-soft)',
+                  }
+                : undefined
+            }
+          >
+            <GripHorizontal
+              className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover/folder:opacity-90 transition-opacity"
+              style={{ color: 'var(--silk-main)' }}
             />
-          ) : (
-            <span
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setEditingTitle(true);
-              }}
-              className="font-display text-xs font-semibold tracking-[0.12em] truncate max-w-[128px]"
-              style={{ color: 'var(--silk-ink)' }}
-            >
-              {folder.title}
-            </span>
-          )}
+
+            {editingTitle ? (
+              <input
+                ref={titleInputRef}
+                value={titleDraft}
+                maxLength={32}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={commitTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    commitTitle();
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setTitleDraft(folder.title);
+                    setEditingTitle(false);
+                  }
+                }}
+                className="w-24 text-center text-xs font-semibold rounded-md px-1.5 py-0.5 outline-none"
+                style={{
+                  color: 'var(--silk-ink)',
+                  background: 'rgba(var(--silk-veil-rgb), 0.88)',
+                  border: '1px solid var(--silk-bright)',
+                }}
+              />
+            ) : (
+              <span
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingTitle(true);
+                }}
+                className="font-display text-xs font-semibold tracking-[0.12em] truncate max-w-[128px]"
+                style={{ color: 'var(--silk-ink)' }}
+              >
+                {folder.title}
+              </span>
+            )}
+          </div>
 
           {/* 右上悬停工具按钮：重命名 / 切换核色 / 解散文件夹 */}
           <div className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-1 opacity-0 group-hover/folder:opacity-100 focus-within:opacity-100 transition-opacity">
@@ -835,7 +903,7 @@ const SilkFolderFrameInner: React.FC<Props> = ({
                   data-no-folder-drag="true"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onQuickAddNode();
+                    onQuickAddNode(folder.id);
                   }}
                   title="拖入 Link 至此文件夹，或点击添加 Link"
                   className="silksong-empty-slot w-[50px] h-[50px] rounded-[14px] flex items-center justify-center cursor-pointer"

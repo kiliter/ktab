@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { createMockPbEnv, loadGojaHook } from "./pbHarness.mjs";
 
 const adminHooks = loadGojaHook("ktab_admin.js");
@@ -476,4 +477,465 @@ test("Security hardening: CBOR length DoS guard, SHA-256 vector, and TOTP unauth
   } finally {
     env.cleanup();
   }
+});
+
+// ============================================================================
+// WebAuthn CBOR / COSE 真实密钥编码辅助器（用于构造真实 P-256 / RS256 注册与断言载荷）
+// ============================================================================
+
+function cborHead(major, len) {
+  if (len < 24) return Buffer.from([(major << 5) | len]);
+  if (len < 256) return Buffer.from([(major << 5) | 24, len]);
+  return Buffer.from([(major << 5) | 25, (len >> 8) & 0xff, len & 0xff]);
+}
+
+function cborInt(n) {
+  if (n >= 0) return cborHead(0, n);
+  return cborHead(1, -1 - n);
+}
+
+function cborBytes(buf) {
+  const b = Buffer.from(buf);
+  return Buffer.concat([cborHead(2, b.length), b]);
+}
+
+function cborText(str) {
+  const b = Buffer.from(str, "utf8");
+  return Buffer.concat([cborHead(3, b.length), b]);
+}
+
+function cborBool(val) {
+  return Buffer.from([val ? 0xf5 : 0xf4]);
+}
+
+function cborMap(pairs) {
+  const chunks = [cborHead(5, pairs.length)];
+  for (const [k, v] of pairs) {
+    chunks.push(k, v);
+  }
+  return Buffer.concat(chunks);
+}
+
+function encodeP256CoseKey(pubKeyObj) {
+  const jwk = pubKeyObj.export({ format: "jwk" });
+  const xBuf = Buffer.from(jwk.x, "base64url");
+  const yBuf = Buffer.from(jwk.y, "base64url");
+  assert.equal(xBuf.length, 32);
+  assert.equal(yBuf.length, 32);
+  return cborMap([
+    [cborInt(1), cborInt(2)], // kty: EC2
+    [cborInt(3), cborInt(-7)], // alg: ES256
+    [cborInt(-1), cborInt(1)], // crv: P-256
+    [cborInt(-2), cborBytes(xBuf)], // x
+    [cborInt(-3), cborBytes(yBuf)], // y
+  ]);
+}
+
+function encodeRsaCoseKey(pubKeyObj) {
+  const jwk = pubKeyObj.export({ format: "jwk" });
+  const nBuf = Buffer.from(jwk.n, "base64url");
+  const eBuf = Buffer.from(jwk.e, "base64url");
+  return cborMap([
+    [cborInt(1), cborInt(3)], // kty: RSA
+    [cborInt(3), cborInt(-257)], // alg: RS256
+    [cborInt(-1), cborBytes(nBuf)], // n
+    [cborInt(-2), cborBytes(eBuf)], // e
+  ]);
+}
+
+function buildAuthenticatorData({
+  rpId,
+  flags,
+  counter,
+  aaguidHex = "",
+  credentialIdBuf = null,
+  coseKeyBuf = null,
+  extensionsBuf = null,
+}) {
+  const rpIdHash = crypto.createHash("sha256").update(rpId).digest();
+  const cnt = Buffer.alloc(4);
+  cnt.writeUInt32BE(counter >>> 0, 0);
+  const parts = [rpIdHash, Buffer.from([flags]), cnt];
+  if (flags & 0x40) {
+    const aaguid = Buffer.from(aaguidHex.replace(/-/g, ""), "hex");
+    const lenBuf = Buffer.alloc(2);
+    lenBuf.writeUInt16BE(credentialIdBuf.length, 0);
+    parts.push(aaguid, lenBuf, credentialIdBuf, coseKeyBuf);
+  }
+  if ((flags & 0x80) && extensionsBuf) {
+    parts.push(extensionsBuf);
+  }
+  return Buffer.concat(parts);
+}
+
+test("WebAuthn Passkey real ECDSA P-256 & RS256 cryptographic verification: accepts genuine signatures, blocks 1-byte tampered/forged signatures & tampered challenges with 401, and avoids userId leak in public options", () => {
+  const env = createMockPbEnv();
+  try {
+    const setup = env.makeEvent({
+      body: { email: "admin@ktab.local", password: "password123", name: "Admin" },
+    });
+    adminHooks.handleSystemSetup(setup.e, { app: env.app, RecordCtor: env.RecordCtor, lib });
+    const userRec = env.tables.get("users")[0];
+
+    const origin = "http://localhost:5178";
+    const rpId = "localhost";
+
+    // 1. Generate real NIST P-256 keypair + attacker P-256 keypair
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+    });
+    const attackerKeys = crypto.generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+    });
+
+    const coseKeyBuf = encodeP256CoseKey(publicKey);
+    const spkiDerBuf = publicKey.export({ type: "spki", format: "der" });
+    const credIdBuf = crypto.randomBytes(32);
+    const credIdB64 = credIdBuf.toString("base64url");
+    // Bitwarden AAGUID + trailing ED (0x80) credProps extension to verify exact COSE slice boundary!
+    const bitwardenAaguid = "d548826e-79b4-db40-a3d8-11116f7e8349";
+    const credPropsExt = cborMap([
+      [cborText("credProps"), cborMap([[cborText("rk"), cborBool(true)]])],
+    ]);
+
+    // 2. Request registration options & register real Passkey
+    const regOpt = env.makeEvent({
+      auth: userRec,
+      body: { mode: "register" },
+      headers: { Origin: origin, Host: "localhost:5178" },
+    });
+    passkeyHooks.handlePasskeyOptions(regOpt.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      lib,
+    });
+    assert.equal(regOpt.res.status, 200);
+
+    const regAuthData = buildAuthenticatorData({
+      rpId,
+      flags: 0x01 | 0x04 | 0x40 | 0x80, // UP | UV | AT | ED
+      counter: 1,
+      aaguidHex: bitwardenAaguid,
+      credentialIdBuf: credIdBuf,
+      coseKeyBuf,
+      extensionsBuf: credPropsExt,
+    });
+    const attestationObjBuf = cborMap([
+      [cborText("fmt"), cborText("none")],
+      [cborText("attStmt"), cborMap([])],
+      [cborText("authData"), cborBytes(regAuthData)],
+    ]);
+    const regClientDataB64 = Buffer.from(
+      JSON.stringify({
+        type: "webauthn.create",
+        challenge: regOpt.res.body.challenge,
+        origin,
+      }),
+      "utf8"
+    ).toString("base64url");
+
+    const regCall = env.makeEvent({
+      auth: userRec,
+      headers: { Origin: origin, "User-Agent": "Mozilla/5.0 Macintosh" },
+      body: {
+        challengeToken: regOpt.res.body.challengeToken,
+        id: credIdB64,
+        rawId: credIdB64,
+        type: "public-key",
+        name: "MacBook Bitwarden",
+        response: {
+          clientDataJSON: regClientDataB64,
+          attestationObject: attestationObjBuf.toString("base64url"),
+          publicKey: spkiDerBuf.toString("base64url"),
+        },
+      },
+    });
+    passkeyHooks.handlePasskeyRegister(regCall.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      RecordCtor: env.RecordCtor,
+      lib,
+    });
+    assert.equal(regCall.res.status, 200);
+    assert.equal(regCall.res.body.platform, "Bitwarden");
+
+    // Verify stored public_key is exact pure COSE_Key Base64URL (extensions stripped!)
+    const storedPkRec = env.tables.get("passkeys")[0];
+    assert.equal(storedPkRec.getString("public_key"), coseKeyBuf.toString("base64url"));
+
+    // 3. Public login options: returns allowCredentials for existing user without leaking internal user.id in challengeToken
+    const optExisting = env.makeEvent({
+      body: { mode: "login", email: "admin@ktab.local" },
+      headers: { Origin: origin },
+    });
+    passkeyHooks.handlePasskeyOptions(optExisting.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      lib,
+    });
+    assert.equal(optExisting.res.status, 200);
+    assert.equal(optExisting.res.body.allowCredentials.length, 1);
+    assert.deepEqual(Object.keys(optExisting.res.body.allowCredentials[0]).sort(), ["id", "type"]);
+
+    const decodedExistingToken = JSON.parse(
+      Buffer.from(optExisting.res.body.challengeToken.split(".")[0], "base64url").toString("utf8")
+    );
+    assert.equal(decodedExistingToken.u, "", "Public login challengeToken must NOT leak internal user.id");
+    assert.equal(decodedExistingToken.eh.length, 24);
+
+    const optUnknown = env.makeEvent({
+      body: { mode: "login", email: "nobody@ktab.local" },
+      headers: { Origin: origin },
+    });
+    passkeyHooks.handlePasskeyOptions(optUnknown.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      lib,
+    });
+    const decodedUnknownToken = JSON.parse(
+      Buffer.from(optUnknown.res.body.challengeToken.split(".")[0], "base64url").toString("utf8")
+    );
+    assert.equal(decodedUnknownToken.u, "");
+    assert.equal(decodedUnknownToken.eh.length, 24);
+
+    // Helper to issue a fresh login challenge and build a signed assertion
+    function makeSignedAssertion({ signKey = privateKey, counter = 2, challengeOverride = null }) {
+      const lOpt = env.makeEvent({
+        body: { mode: "login", email: "admin@ktab.local" },
+        headers: { Origin: origin },
+      });
+      passkeyHooks.handlePasskeyOptions(lOpt.e, {
+        app: env.app,
+        os: env.os,
+        security: env.security,
+        lib,
+      });
+      const authData = buildAuthenticatorData({
+        rpId,
+        flags: 0x01 | 0x04,
+        counter,
+      });
+      const clientDataBuf = Buffer.from(
+        JSON.stringify({
+          type: "webauthn.get",
+          challenge: challengeOverride || lOpt.res.body.challenge,
+          origin,
+        }),
+        "utf8"
+      );
+      const clientDataHash = crypto.createHash("sha256").update(clientDataBuf).digest();
+      const derSig = crypto.sign("sha256", Buffer.concat([authData, clientDataHash]), signKey);
+      return {
+        challengeToken: lOpt.res.body.challengeToken,
+        authData,
+        clientDataBuf,
+        derSig,
+      };
+    }
+
+    // 4. Case A: Tamper 1 byte of genuine DER ECDSA signature (keeps valid DER structure!) -> MUST be rejected with 401 and NOT advance counter!
+    const tampered = makeSignedAssertion({ counter: 2 });
+    const mutatedSig = Buffer.from(tampered.derSig);
+    mutatedSig[mutatedSig.length - 1] ^= 0x01; // flip 1 bit in integer s
+    const badSigCall = env.makeEvent({
+      headers: { Origin: origin },
+      body: {
+        challengeToken: tampered.challengeToken,
+        id: credIdB64,
+        rawId: credIdB64,
+        type: "public-key",
+        response: {
+          clientDataJSON: tampered.clientDataBuf.toString("base64url"),
+          authenticatorData: tampered.authData.toString("base64url"),
+          signature: mutatedSig.toString("base64url"),
+        },
+      },
+    });
+    passkeyHooks.handlePasskeyLogin(badSigCall.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      lib,
+    });
+    assert.equal(badSigCall.res.status, 401);
+    assert.equal(storedPkRec.getInt("counter"), 1, "Failed signature must not advance counter");
+
+    // 5. Case B: Valid DER signature forged with a different P-256 private key -> MUST be rejected with 401!
+    const wrongKeyAttempt = makeSignedAssertion({ signKey: attackerKeys.privateKey, counter: 2 });
+    const wrongKeyCall = env.makeEvent({
+      headers: { Origin: origin },
+      body: {
+        challengeToken: wrongKeyAttempt.challengeToken,
+        id: credIdB64,
+        rawId: credIdB64,
+        type: "public-key",
+        response: {
+          clientDataJSON: wrongKeyAttempt.clientDataBuf.toString("base64url"),
+          authenticatorData: wrongKeyAttempt.authData.toString("base64url"),
+          signature: wrongKeyAttempt.derSig.toString("base64url"),
+        },
+      },
+    });
+    passkeyHooks.handlePasskeyLogin(wrongKeyCall.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      lib,
+    });
+    assert.equal(wrongKeyCall.res.status, 401);
+
+    // 6. Case C: Tampered challenge in clientDataJSON -> MUST be rejected with 401!
+    const badChallengeAttempt = makeSignedAssertion({
+      counter: 2,
+      challengeOverride: "tampered_challenge_value_12345",
+    });
+    const badChallengeCall = env.makeEvent({
+      headers: { Origin: origin },
+      body: {
+        challengeToken: badChallengeAttempt.challengeToken,
+        id: credIdB64,
+        rawId: credIdB64,
+        type: "public-key",
+        response: {
+          clientDataJSON: badChallengeAttempt.clientDataBuf.toString("base64url"),
+          authenticatorData: badChallengeAttempt.authData.toString("base64url"),
+          signature: badChallengeAttempt.derSig.toString("base64url"),
+        },
+      },
+    });
+    passkeyHooks.handlePasskeyLogin(badChallengeCall.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      lib,
+    });
+    assert.equal(badChallengeCall.res.status, 401);
+
+    // 7. Case D: Genuine ECDSA P-256 signature succeeds -> 200 OK, issues JWT and advances counter to 2!
+    const genuine = makeSignedAssertion({ counter: 2 });
+    const okLogin = env.makeEvent({
+      headers: { Origin: origin },
+      body: {
+        challengeToken: genuine.challengeToken,
+        id: credIdB64,
+        rawId: credIdB64,
+        type: "public-key",
+        response: {
+          clientDataJSON: genuine.clientDataBuf.toString("base64url"),
+          authenticatorData: genuine.authData.toString("base64url"),
+          signature: genuine.derSig.toString("base64url"),
+          userHandle: Buffer.from(userRec.id, "utf8").toString("base64url"),
+        },
+      },
+    });
+    passkeyHooks.handlePasskeyLogin(okLogin.e, {
+      app: env.app,
+      os: env.os,
+      security: env.security,
+      lib,
+    });
+    assert.equal(okLogin.res.status, 200);
+    assert.equal(okLogin.res.body.authMethod, "passkey");
+    assert.ok(okLogin.res.body.token.startsWith("pb_jwt_"));
+    assert.equal(storedPkRec.getInt("counter"), 2);
+
+    // 8. Case E: RS256 (alg: -257, 2048-bit RSA) COSE key signature verification + 1-byte tamper rejection
+    const rsaKeys = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const rsaCoseB64 = encodeRsaCoseKey(rsaKeys.publicKey).toString("base64url");
+    const rsaAuthData = buildAuthenticatorData({ rpId, flags: 0x05, counter: 1 });
+    const rsaClientData = Buffer.from(
+      JSON.stringify({ type: "webauthn.get", challenge: "rsa_ch_1", origin }),
+      "utf8"
+    );
+    const rsaSignedPayload = Buffer.concat([
+      rsaAuthData,
+      crypto.createHash("sha256").update(rsaClientData).digest(),
+    ]);
+    const rsaSig = crypto.sign("sha256", rsaSignedPayload, rsaKeys.privateKey);
+
+    assert.equal(
+      lib.verifyWebAuthnSignature({
+        publicKeyB64Url: rsaCoseB64,
+        authenticatorDataBytes: Array.from(rsaAuthData),
+        clientDataBytes: Array.from(rsaClientData),
+        signatureBytes: Array.from(rsaSig),
+      }),
+      true
+    );
+    const tamperedRsaSig = Buffer.from(rsaSig);
+    tamperedRsaSig[128] ^= 0x01;
+    assert.equal(
+      lib.verifyWebAuthnSignature({
+        publicKeyB64Url: rsaCoseB64,
+        authenticatorDataBytes: Array.from(rsaAuthData),
+        clientDataBytes: Array.from(rsaClientData),
+        signatureBytes: Array.from(tamperedRsaSig),
+      }),
+      false
+    );
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("main.pb.js configures $apis.bodyLimit (64KB on auth/meta, 2MB on agent/apply) and degrades gracefully if bodyLimit is absent", () => {
+  const registeredWithLimit = [];
+  loadGojaHook("main.pb.js", {
+    routerUse() {},
+    cronAdd() {},
+    routerAdd(method, path, handler, ...middlewares) {
+      registeredWithLimit.push({ method, path, middlewares });
+    },
+    $apis: {
+      requireAuth: () => ({ kind: "requireAuth" }),
+      bodyLimit: (bytes) => ({ kind: "bodyLimit", bytes }),
+    },
+  });
+
+  const findRoute = (method, path) =>
+    registeredWithLimit.find((r) => r.method === method && r.path === path);
+
+  for (const path of [
+    "/api/ktab/fetch-meta",
+    "/api/ktab/auth/passkey/options",
+    "/api/ktab/auth/passkey/register",
+    "/api/ktab/auth/passkey/login",
+    "/api/ktab/auth/totp/setup",
+    "/api/ktab/auth/totp/verify",
+    "/api/ktab/auth/totp/disable",
+    "/api/ktab/system/setup",
+    "/api/ktab/auth/agent-tokens",
+  ]) {
+    const route = findRoute("POST", path);
+    assert.ok(route, `Expected POST ${path} to be registered`);
+    assert.ok(
+      route.middlewares.some((m) => m && m.kind === "bodyLimit" && m.bytes === 65536),
+      `Expected 64KB bodyLimit on POST ${path}`
+    );
+  }
+
+  const applyRoute = findRoute("POST", "/api/ktab/agent/apply");
+  assert.ok(applyRoute);
+  assert.ok(
+    applyRoute.middlewares.some((m) => m && m.kind === "bodyLimit" && m.bytes === 2097152),
+    "Expected 2MB bodyLimit on POST /api/ktab/agent/apply"
+  );
+
+  // Also ensure compatibility when $apis.bodyLimit is not defined
+  const registeredWithoutLimit = [];
+  loadGojaHook("main.pb.js", {
+    routerUse() {},
+    cronAdd() {},
+    routerAdd(method, path, handler, ...middlewares) {
+      registeredWithoutLimit.push({ method, path, middlewares });
+    },
+    $apis: {
+      requireAuth: () => ({ kind: "requireAuth" }),
+    },
+  });
+  assert.equal(registeredWithoutLimit.length, registeredWithLimit.length);
 });

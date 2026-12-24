@@ -58,6 +58,8 @@ export function useWorkspaceActions(params: Params) {
   const bookmarkActions = useBookmarkActions({
     latestSnapshotRef: params.latestSnapshotRef,
     setBookmarks: params.setBookmarks,
+    setAppearance: params.setAppearance,
+    setSettingsUpdatedAtMs: params.setSettingsUpdatedAtMs,
     setActiveGroupId: params.setActiveGroupId,
     setConfirmDialog: params.setConfirmDialog,
     setModalOpen: params.setModalOpen,

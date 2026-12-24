@@ -467,7 +467,7 @@ export const BackupTab: React.FC<Props> = ({
           )
         ) : (
           <p className="text-xs text-[#786852] leading-relaxed">
-            服务端全量 SQLite 数据库（含所有用户的书签、分组与图标资源）支持由系统管理员配置 WebDAV 定时快照备份或本地下载。
+            服务端全量 SQLite 数据库（含所有用户的 Link、分组、文件夹与图标资源）支持由系统管理员配置 WebDAV 定时快照备份或本地下载。
           </p>
         )}
       </div>

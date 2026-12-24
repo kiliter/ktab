@@ -201,8 +201,11 @@ const ShortcutCardInner: React.FC<Props> = ({
       setEnvDockOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (isEditableTarget(e.target)) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         setEnvDockOpen(false);
         return;
       }

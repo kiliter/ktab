@@ -1,16 +1,16 @@
 import {
+  dataUrlToBlob,
   deriveDeterministicBadge,
   deriveTitleFromUrl,
   isPrivateOrIntranetUrl,
   normalizeHttpUrl,
-  parseBase64DataUrl,
 } from '@ktab/shared';
 import { ktabFetchJson } from '../api/ktabHttpClient';
 import { requestFaviconFromExtension } from '../bridge/extensionBridge';
 import { matchBrandIcon } from '../data/brandIcons';
 import type { IconSourceTag, IconType } from '../types';
 
-export { deriveDeterministicBadge, deriveTitleFromUrl, isPrivateOrIntranetUrl };
+export { dataUrlToBlob, deriveDeterministicBadge, deriveTitleFromUrl, isPrivateOrIntranetUrl };
 
 export interface ResolvedIconMeta {
   title?: string;
@@ -161,21 +161,6 @@ export async function generateAntiFlashBlurThumb(
 }
 
 /**
- * Converts a dataURL into a Blob for multipart PocketBase file uploads using @ktab/shared lookup decoder.
- */
-export function dataUrlToBlob(dataUrl: string): Blob | null {
-  try {
-    const parsed = parseBase64DataUrl(dataUrl);
-    if (!parsed) return null;
-    const copy = new Uint8Array(parsed.bytes.byteLength);
-    copy.set(parsed.bytes);
-    return new Blob([copy], { type: parsed.mime || 'image/webp' });
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Production 4-Tier Favicon & Title Waterfall:
  * L1: Offline curated official brand icon matcher (0ms)
  * L2: Chrome Extension Bridge /_favicon/ & optional intranet cookie-bearing capture
@@ -295,17 +280,18 @@ export async function resolveSiteMetaAndIcon(
 
       if (ok && data) {
         const resolvedTitle = currentTitle || data.title || deriveTitleFromUrl(fullUrl);
-        const rawIcon = data.iconDataUrl || data.iconUrl;
-        if (rawIcon) {
-          let finalIcon = rawIcon;
-          if (rawIcon.startsWith('data:') && !isSvgDataUrl(rawIcon)) {
+        const rawIconDataUrl =
+          typeof data.iconDataUrl === 'string' ? data.iconDataUrl.trim() : '';
+        if (rawIconDataUrl && /^data:image\/[a-z0-9.+-]+[,;]/i.test(rawIconDataUrl)) {
+          let finalIcon = rawIconDataUrl;
+          if (!isSvgDataUrl(rawIconDataUrl)) {
             try {
-              finalIcon = await compressImageToWebP(rawIcon, {
+              finalIcon = await compressImageToWebP(rawIconDataUrl, {
                 maxSize: ICON_TARGET_MAX_SIZE,
                 quality: ICON_WEBP_QUALITY,
               });
             } catch {
-              // keep dataUrl
+              // keep validated dataUrl
             }
           }
           return {
@@ -317,11 +303,12 @@ export async function resolveSiteMetaAndIcon(
             stepSummary: '命中 L3 云端元数据与原版图标',
           };
         }
+        const resolvedBadge = deriveDeterministicBadge(resolvedTitle);
         return {
           title: resolvedTitle,
           iconType: 'letter',
-          iconValue: deriveDeterministicBadge(resolvedTitle).letters,
-          accentColor,
+          iconValue: resolvedBadge.letters,
+          accentColor: resolvedBadge.accentColor,
           sourceTag: 'L4 首字徽章',
           stepSummary: '已抓取站点标题，未发现有效图标，已回退 L4 首字徽章（支持 Ctrl+V 贴图）',
         };
