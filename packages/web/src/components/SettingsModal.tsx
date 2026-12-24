@@ -60,6 +60,7 @@ interface Props {
   onExportJson: () => void;
   onImportJson: (file: File) => void;
   onResetDemo: () => void;
+  onOpenExtensionGuide?: () => void;
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
   onClose: () => void;
 }
@@ -102,6 +103,7 @@ export const SettingsModal: React.FC<Props> = ({
   onExportJson,
   onImportJson,
   onResetDemo,
+  onOpenExtensionGuide,
   onRequestConfirm,
   onClose,
 }) => {
@@ -214,7 +216,11 @@ export const SettingsModal: React.FC<Props> = ({
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto ktab-scroll p-6 space-y-5">
             {activeTab === 'general' && (
-              <GeneralTab config={config} onChangeConfig={onChangeConfig} />
+              <GeneralTab
+                config={config}
+                onChangeConfig={onChangeConfig}
+                onOpenExtensionGuide={onOpenExtensionGuide}
+              />
             )}
 
             {activeTab === 'appearance' && (

@@ -211,7 +211,60 @@ test("Online OTA Update & Static Asset Cache Refresh Banner guard: zero backdrop
 
   const sw = fs.readFileSync(path.resolve(__dirname, "../public/sw.js"), "utf8");
   assert.match(sw, /\/version\.json/, "Service Worker must bypass caching for live /version.json probes");
+  assert.match(sw, /\/ktab-extension\.zip/, "Service Worker must bypass /ktab-extension.zip binary downloads");
   assert.match(sw, /PURGE_CACHES/, "Service Worker must support PURGE_CACHES message");
+});
+
+test("Self-hosted Extension ZIP download & ExtensionGuideModal guard: pinned header/footer, zero GitHub dependency, and valid PKZIP CRC32 archive", async () => {
+  const guide = readWebFile("components/ExtensionGuideModal.tsx");
+  assert.match(guide, /header=\{/, "ExtensionGuideModal must pin header in ModalShell");
+  assert.match(guide, /footer=\{/, "ExtensionGuideModal must pin footer in ModalShell");
+  assert.equal(
+    /panelClassName="[^"]*overflow-y-auto/.test(guide),
+    false,
+    "ExtensionGuideModal outer panel must NOT use overflow-y-auto"
+  );
+  assert.equal(/backdrop-blur/.test(guide), false, "ExtensionGuideModal must keep zero backdrop-filter");
+  assert.match(guide, /href="\/ktab-extension\.zip"/, "Extension download must point to same-origin /ktab-extension.zip");
+  assert.equal(
+    /https?:\/\/github\.com/i.test(guide),
+    false,
+    "Extension download modal must NEVER depend on github.com URLs"
+  );
+  assert.match(guide, /chrome:\/\/extensions\//, "Must provide one-click copy for chrome://extensions/");
+  assert.match(guide, /edge:\/\/extensions\//, "Must provide one-click copy for edge://extensions/");
+
+  const topDock = readWebFile("components/TopDock.tsx");
+  assert.match(topDock, /showExtensionEntry/, "TopDock must render extension guide button on normal web pages");
+
+  const { crc32Buffer, createZipFromDirectory } = await import(
+    "../../../scripts/pack-extension-zip.mjs"
+  );
+  // IEEE 802.3 CRC-32 standard vector: "123456789" -> 0xCBF43926
+  assert.equal(crc32Buffer(Buffer.from("123456789", "ascii")), 0xcbf43926);
+
+  const extSrcDir = path.resolve(__dirname, "../../extension/public");
+  const { zipBuffer, files } = createZipFromDirectory(extSrcDir);
+  assert.equal(zipBuffer.readUInt32LE(0), 0x04034b50, "Must start with PKZIP Local File Header signature");
+  assert.equal(
+    zipBuffer.readUInt32LE(zipBuffer.length - 22),
+    0x06054b50,
+    "Must end with PKZIP End of Central Directory signature"
+  );
+  assert.ok(files.includes("manifest.json"), "ZIP root must directly contain manifest.json");
+  assert.ok(files.includes("newtab.html"), "ZIP root must contain newtab.html");
+  assert.ok(files.includes("icons/icon-128.png"), "ZIP must preserve nested icons/ directory");
+
+  // PIT-35 guard: extension host Passkey popup keeps window.opener (no noopener) and zero backdrop-filter
+  const popupBridge = readWebFile("auth/passkeyPopupBridge.ts");
+  assert.equal(
+    /popup=yes[^`'"]*noopener/i.test(popupBridge),
+    false,
+    "Passkey popup features must NOT set noopener (requires same-origin window.opener.postMessage across partitioned storage)"
+  );
+  const popupWin = readWebFile("components/auth/PasskeyPopupWindow.tsx");
+  assert.equal(/backdrop-blur/.test(popupWin), false, "PasskeyPopupWindow must keep zero backdrop-filter");
+  assert.match(popupWin, /relative[\s\S]{0,60}glass-popover\s+hud-corners/, "PasskeyPopupWindow static card must explicitly include relative for .hud-corners");
 });
 
 test("Agent Token UI & Server Brand Catalog parity guard: ConfirmDialog revocation, zero backdrop-filter, and 100% brand icon parity", async () => {

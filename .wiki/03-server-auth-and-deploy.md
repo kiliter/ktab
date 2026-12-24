@@ -227,6 +227,7 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | `/assets/*`、`/brand-icons/*` | `Cache-Control: public, max-age=31536000, immutable` | 带内容指纹资源与内置品牌图标 1 年强缓存 |
 | `/`、`/index.html`、`/sw.js`、`/manifest.webmanifest` | `Cache-Control: no-cache` | 入口文档与 Service Worker 始终向源站校验更新 |
 | `/version.json` | `Cache-Control: no-store, no-cache, must-revalidate` | 供前端静态资源缓存偏斜检测器读取实时版本指纹（Service Worker 同步跳过拦截） |
+| `/ktab-extension.zip` | `Cache-Control: no-cache`<br>`Content-Type: application/zip`<br>`Content-Disposition: attachment; filename="ktab-extension.zip"` | 内置于镜像与 OTA 包的浏览器扩展同源静态直下入口（零 GitHub 依赖，Service Worker 跳过拦截） |
 
 ### 6.2 Lucky 反向代理与 SSE 透传要点
 
@@ -237,16 +238,13 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 ### 6.3 GitHub Actions 自动化与打包脚本
 
 - **全量多架构 Docker 镜像与 OTA 热更包发版**（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：
-  - 触发：推送 `v*` SemVer 标签（如 `v1.2.8`、`v1.3.0-beta.1`）或手动 `workflow_dispatch`。
-  - 流程：执行全仓单测 `pnpm test` → 构建全包并由 [`scripts/pack-ota-release.mjs`](../scripts/pack-ota-release.mjs) 生成纯 POSIX USTAR 归档 `ktab-ota-v*.tar.gz` + `.sha256` 校验文件及 Chrome 扩展包 → 创建 GitHub Release → 通过 Buildx 构建 `linux/amd64` 与 `linux/arm64` 多架构镜像推送至 `ghcr.io/kiliter/ktab`。
+  - 触发：推送 `v*` SemVer 标签（如 `v1.2.9`、`v1.3.0-beta.1`）或手动 `workflow_dispatch`。
+  - 流程：执行全仓单测 `pnpm test` → 构建全包（由 [`scripts/pack-extension-zip.mjs`](../scripts/pack-extension-zip.mjs) 纯 Node PKZIP 将扩展内置入 `pb_public/ktab-extension.zip`）并由 [`scripts/pack-ota-release.mjs`](../scripts/pack-ota-release.mjs) 生成纯 POSIX USTAR 归档 `ktab-ota-v*.tar.gz` + `.sha256` 校验文件 → 创建 GitHub Release → 通过 Buildx 构建 `linux/amd64` 与 `linux/arm64` 多架构镜像推送至 `ghcr.io/kiliter/ktab`。
 - **前端与 Hook 增量部署**（[`.github/workflows/deploy-web.yml`](../.github/workflows/deploy-web.yml)）：
-  - 触发：`main` 分支涉及 `packages/web/**`、`packages/shared/**`、`packages/server/pb_hooks/**`、`packages/server/pb_migrations/**` 变更，或手动 `workflow_dispatch`（支持 `force_restart` 开关）。
-  - 流程：`pnpm install` → `pnpm test` → `pnpm build:shared && pnpm build:web` → `rsync -az --delete packages/web/dist/ <server>:pb_public/`。
-  - **零容器重启原则**：纯前端发布不重启容器；仅当 `git diff` 检测到 `pb_hooks/` 或 `pb_migrations/` 变更（或勾选 `force_restart`）时，才同步对应目录并执行 `docker compose restart ktab`。
-  - 必需 Secrets：`DEPLOY_HOST`、`DEPLOY_PORT`（默认 22）、`DEPLOY_USER`、`DEPLOY_SSH_KEY`、`DEPLOY_PATH`。
-- **Chrome 扩展自动发版**（[`.github/workflows/release-ext.yml`](../.github/workflows/release-ext.yml)）：
-  - 触发：推送 `ext-v*` 标签或手动 `workflow_dispatch`。
-  - 流程：构建 `@ktab/shared` 与 `@ktab/extension` → 校验 `packages/extension/dist/manifest.json` → 打包 `ktab-extension-<tag>.zip` → 通过 `softprops/action-gh-release@v2` 创建 GitHub Release。
+  - 触发：`main` 分支变更或手动 `workflow_dispatch`（未配置 SSH Secrets 时仅执行单测与构建 CI 校验）。
+  - 流程：`pnpm install` → `pnpm test` → `pnpm build:shared && pnpm build:web` → `rsync -az --delete packages/web/dist/ <server>:pb_public/`（纯前端发布零容器重启）。
+- **纯 Node 浏览器扩展同源打包脚本**（[`scripts/pack-extension-zip.mjs`](../scripts/pack-extension-zip.mjs)）：
+  - 零宿主机 `zip` 二进制依赖（基于 `node:zlib` `deflateRawSync` + IEEE 802.3 CRC-32），在镜像构建与 OTA 打包阶段自动生成 `pb_public/ktab-extension.zip`，由用户自有服务端直接提供下载（已移除冗余的独立 GitHub 扩展发版工作流）。
 - **离线品牌图标库索引同步**（[`scripts/sync-brand-icons.mjs`](../scripts/sync-brand-icons.mjs)）：
   - 零外部依赖 ESM 脚本，扫描 `packages/web/public/brand-icons/` 生成 `brand-index.json`（同名优先保留 `.svg`，支持 `--sync-from <dir>` 与 `--dir <dir>` 参数）。
 

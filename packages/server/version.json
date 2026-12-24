@@ -1,8 +1,8 @@
 {
-  "version": "1.2.9",
-  "tag": "v1.2.9",
+  "version": "1.2.11",
+  "tag": "v1.2.11",
   "channel": "stable",
-  "commit": "4bceaabd",
+  "commit": "201e2fb",
   "entryScript": "/assets/index-D3izqPkh.js",
-  "builtAt": "2026-12-24T09:46:45.471Z"
+  "builtAt": "2026-12-24T10:00:00.000Z"
 }

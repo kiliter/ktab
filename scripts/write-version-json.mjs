@@ -17,6 +17,7 @@ function parseArgs(argv) {
     version: process.env.KTAB_VERSION || "",
     commit: process.env.KTAB_COMMIT || "",
     channel: process.env.KTAB_CHANNEL || "",
+    gitDir: path.join(ROOT_DIR, ".git"),
     distDir: path.join(ROOT_DIR, "packages/web/dist"),
     outPaths: [],
   };
@@ -28,6 +29,8 @@ function parseArgs(argv) {
       opts.commit = argv[++i];
     } else if (arg === "--channel" && argv[i + 1]) {
       opts.channel = argv[++i];
+    } else if (arg === "--git-dir" && argv[i + 1]) {
+      opts.gitDir = path.resolve(process.cwd(), argv[++i]);
     } else if (arg === "--dist-dir" && argv[i + 1]) {
       opts.distDir = path.resolve(process.cwd(), argv[++i]);
     } else if (arg === "--out" && argv[i + 1]) {
@@ -57,18 +60,72 @@ const rawVersion = String(opts.version || pkgJson.version || "1.0.0")
   .trim()
   .replace(/^[vV]/, "");
 
-let commit = String(opts.commit || "").trim();
+function normalizeShortCommit(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.toLowerCase() === "unknown") return "";
+  if (/^[0-9a-f]{12,40}$/i.test(s)) return s.slice(0, 8).toLowerCase();
+  return s;
+}
+
+/**
+ * 零 git 二进制依赖解析 .git/HEAD（支持 Docker node:22-alpine 仅携带 .git/HEAD + .git/refs 的极轻上下文）。
+ */
+function resolveCommitFromGitFiles(gitDir) {
+  try {
+    const headPath = path.join(gitDir, "HEAD");
+    if (!fs.existsSync(headPath)) return "";
+    const headRaw = fs.readFileSync(headPath, "utf8").trim();
+    if (/^[0-9a-f]{7,40}$/i.test(headRaw)) {
+      return headRaw.slice(0, 8).toLowerCase();
+    }
+    const refMatch = headRaw.match(/^ref:\s*(.+)$/);
+    if (!refMatch) return "";
+    const refRel = refMatch[1].trim();
+    const looseRefPath = path.join(gitDir, refRel);
+    if (fs.existsSync(looseRefPath)) {
+      const hash = fs.readFileSync(looseRefPath, "utf8").trim();
+      if (/^[0-9a-f]{7,40}$/i.test(hash)) {
+        return hash.slice(0, 8).toLowerCase();
+      }
+    }
+    const packedPath = path.join(gitDir, "packed-refs");
+    if (fs.existsSync(packedPath)) {
+      const lines = fs.readFileSync(packedPath, "utf8").split(/\r?\n/);
+      for (const line of lines) {
+        if (!line || line.startsWith("#") || line.startsWith("^")) continue;
+        const [hash, refName] = line.trim().split(/\s+/);
+        if (refName === refRel && /^[0-9a-f]{7,40}$/i.test(hash)) {
+          return hash.slice(0, 8).toLowerCase();
+        }
+      }
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+let commit = normalizeShortCommit(opts.commit);
 if (!commit) {
   try {
-    commit = execSync("git rev-parse --short=8 HEAD", {
-      cwd: ROOT_DIR,
-      stdio: ["ignore", "pipe", "ignore"],
-    })
-      .toString("utf8")
-      .trim();
+    commit = normalizeShortCommit(
+      execSync("git rev-parse --short=8 HEAD", {
+        cwd: ROOT_DIR,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).toString("utf8")
+    );
   } catch {
-    commit = "unknown";
+    commit = "";
   }
+}
+if (!commit) {
+  commit = resolveCommitFromGitFiles(opts.gitDir);
+}
+if (!commit && opts.gitDir !== path.join(ROOT_DIR, ".git")) {
+  commit = resolveCommitFromGitFiles(path.join(ROOT_DIR, ".git"));
+}
+if (!commit) {
+  commit = "unknown";
 }
 
 const entryScript = extractEntryScriptFromHtml(

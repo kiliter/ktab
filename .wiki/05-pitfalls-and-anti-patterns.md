@@ -281,7 +281,13 @@
   2. 新建 [passkeyDomain.ts](../packages/web/src/auth/passkeyDomain.ts) 接入 [passkeyClient.ts](../packages/web/src/auth/passkeyClient.ts)，在纯 IP 访问或 `rpId` 域名不匹配时给出精准中文引导（如引导改用 `http://localhost:8090` 或检查 `KTAB_RP_ID`），并将 [newtab.html](../packages/extension/public/newtab.html) 快捷入口与 `.env` / `.env.example` 统一对齐为 `http://localhost:8090`。
 - **绝对禁止**：严禁在 WebAuthn 配置（`KTAB_RP_ID` / `KTAB_RP_ORIGINS`）或前端本地快捷入口中将 `127.0.0.1` 当作支持 Passkey 的访问域名；严禁直接把浏览器原生英文 `This is an invalid domain.` 裸露给终端用户。
 
-#### PIT-35：PocketBase Go `json.Marshal` 字典序重排 JSON 键导致 `JSON.stringify` 幂等比对假阳性，以及 `user_settings` 离线 Outbox 未校验 LWW 回盖服务端新 Dock 配置
+#### PIT-35：Chrome 扩展新标签页（`chrome-extension://` 顶层 `iframe`）阻断 Bitwarden 插件 Content Script 注入与三方存储分区隔离
+- **现象 / 症状**：在普通网页打开 `ktab` 点击 Passkey 登录能正常拉起 **Bitwarden 浏览器扩展**，但在 `ktab` 新标签页扩展模式（`chrome-extension://<id>/newtab.html` 内嵌 `<iframe>`）下点击 Passkey 登录/绑定时，始终只弹出 Chrome 浏览器原生的通行密钥窗口而拉不起 Bitwarden 插件。
+- **根本原因**：① Bitwarden 浏览器插件依赖向网页注入 Content Script 劫持 `navigator.credentials.get/create`，而 Chromium 内核严禁任何扩展向另一个扩展的 `chrome-extension://` 顶层页面及其子 `<iframe>` 注入脚本；② 同时 Chrome 115+ 开启三方存储分区（Third-Party Storage Partitioning）后，`chrome-extension://` 内嵌 `iframe` 与顶层独立网页之间的 `localStorage` / `IndexedDB` / `BroadcastChannel` 相互隔离。
+- **正确解法**：在 [passkeyClient.ts](../packages/web/src/auth/passkeyClient.ts) 中检测到 `isRunningInExtensionHost() === true` 时，自动调用 [passkeyPopupBridge.ts](../packages/web/src/auth/passkeyPopupBridge.ts) 打开居中独立顶层 `http(s)://` 同源小窗 [PasskeyPopupWindow.tsx](../packages/web/src/components/auth/PasskeyPopupWindow.tsx)（URL 仅带一次性 128-bit hex `nonce`，敏感参数经 `POPUP_READY` → `POPUP_INIT` 内存传递，预留 `220ms` 等待 Bitwarden Content Script 注入并兼容点击手势回退），验证通过后通过同源 `window.opener.postMessage`（严禁在 `window.open` features 中加 `noopener`）穿透存储分区回填结果并自动 `window.close()`。
+- **绝对禁止**：严禁在 `passkeyPopupBridge.ts` 的 `window.open` 参数中添加 `noopener`（会导致 `window.opener` 为 `null` 阻断跨存储分区回填）；严禁将 JWT `token` 拼接进弹窗 URL 查询串。
+
+#### PIT-36：PocketBase Go `json.Marshal` 字典序重排 JSON 键导致 `JSON.stringify` 幂等比对假阳性，以及 `user_settings` 离线 Outbox 未校验 LWW 回盖服务端新 Dock 配置
 - **现象 / 症状**：① 连续两次以相同载荷调用 `POST /api/ktab/agent/apply` 时，单测 Mock 返回 `changed: false`，但真实 PocketBase v0.25.9 容器上带 `environments`（含 `note`）的节点第二次仍被判定为 `updated: 1`；② 服务端通过 Agent API 将节点固定到底部 Dock（更新 `user_settings.appearance.dockBookmarkIds`）后，若浏览器本地 IndexedDB `outbox` 中残留有更早时间产生的离线 `user_settings` 变更，浏览器登录冲洗 Outbox 时会将服务端较新的 `dockBookmarkIds` 覆盖回旧的 `[]`。
 - **根本原因**：① PocketBase Go 层将 `json` 列反序列化为 `map[string]any` 后再执行 `json.Marshal`，会按字母序重排对象键（`id, label, note, tone, url`），与 JS 对象字面量插入顺序（`id, label, tone, url, note`）不同，直接 `JSON.stringify(a) === JSON.stringify(b)` 必然失配；② [syncEngine.ts](../packages/web/src/sync/syncEngine.ts) 的 `pushSingleOutboxItem` 处理 `user_settings` 单例表时原先直接执行 `update()`，未比对远端 `remoteRec.updated_at_ms` 与离线队列项 `item.updatedAtMs`。
 - **正确解法**：

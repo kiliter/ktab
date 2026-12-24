@@ -38,6 +38,13 @@ routerUse((e) => {
     header.set("Cache-Control", "public, max-age=31536000, immutable");
   } else if (path === "/version.json") {
     header.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  } else if (path === "/ktab-extension.zip") {
+    header.set("Cache-Control", "no-cache");
+    header.set("Content-Type", "application/zip");
+    header.set(
+      "Content-Disposition",
+      'attachment; filename="ktab-extension.zip"'
+    );
   } else if (
     path === "/" ||
     path === "/index.html" ||

@@ -6,6 +6,7 @@ import {
   loginWithPassword,
   verifyTotpCode,
 } from '../auth/webauthnClient';
+import { isRunningInExtensionHost } from '../bridge/extensionBridge';
 import { useTimeoutRef } from '../hooks/useTimeoutRef';
 import type { UserSession } from '../types';
 import { AuthCardLayout, AuthFloatingInput } from './auth/AuthCardLayout';
@@ -44,6 +45,10 @@ export const AuthPage: React.FC<Props> = ({
   const [verifiedMsg, setVerifiedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const loginTimer = useTimeoutRef();
+  const inExtensionHost = isRunningInExtensionHost();
+  const scanningLabel = inExtensionHost
+    ? '正在独立窗口唤起通行密钥...'
+    : '正在验证通行密钥...';
 
   const completeLogin = (session: UserSession, message: string) => {
     setErrorMsg(null);
@@ -217,7 +222,7 @@ export const AuthPage: React.FC<Props> = ({
             />
             <span>
               {pkPhase === 'scanning'
-                ? '正在验证通行密钥...'
+                ? scanningLabel
                 : pkPhase === 'verified'
                 ? '验证通过，正在进入...'
                 : '使用通行密钥器登录'}
@@ -285,7 +290,7 @@ export const AuthPage: React.FC<Props> = ({
             className="w-full h-11 rounded-full border border-[#B89A62] bg-white/75 hover:bg-[#FAF6EC] text-[#7A5B22] text-[14px] font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
           >
             <Fingerprint className="w-[18px] h-[18px] text-[#8E7347]" />
-            <span>{pkPhase === 'scanning' ? '正在验证通行密钥...' : '改用通行密钥器登录'}</span>
+            <span>{pkPhase === 'scanning' ? scanningLabel : '改用通行密钥器登录'}</span>
           </button>
         </div>
       )}

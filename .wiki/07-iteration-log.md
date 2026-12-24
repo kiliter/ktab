@@ -24,9 +24,37 @@
   - `[skill]` 新建 [`skills/ktab-agent/SKILL.md`](../skills/ktab-agent/SKILL.md)（同步更新 [`.dockerignore`](../.dockerignore)）并安装至本机 `~/.gemini/config/skills/ktab-agent/SKILL.md`：固化纯 `curl` 的 `读取 → dryRun 预演 → merge 提交 → 回读校验` 标准流程与防误删红线。
   - `[test]` 新建 [`ktab_agent.test.mjs`](../packages/server/tests/ktab_agent.test.mjs) 与 [`agent-token-client.test.ts`](../packages/web/tests/agent-token-client.test.ts)，增强 [`pbHarness.mjs`](../packages/server/tests/pbHarness.mjs)（模拟 Go `json.Marshal` 递归字典序排键与参数化用户过滤）及 [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)（前后端 116 款品牌图标目录与 `matchBrandIcon` 100% 一致性守卫、`AccountTab` 顶部卡片固定布局守卫）。
 - **验证与实测结果**：
-  - 单测与构建：`pnpm test`（全仓 **79/79** 通过：`shared` 38 + `server` 23 + `web` 18）、`pnpm run build`（`shared` / `web` / `extension` 0 错误）、`@ktab/cf-worker` `tsc --noEmit` 0 错误、全部服务端迁移与 Hooks 通过 `node --check`。
+  - 单测与构建：`pnpm test`（全仓 **81/81** 通过）、`pnpm run build`（`shared` / `web` / `extension` 0 错误）、`@ktab/cf-worker` `tsc --noEmit` 0 错误、全部服务端迁移与 Hooks 通过 `node --check`。
   - 真实 PocketBase v0.25.9 容器 `curl` + 浏览器 `5178` 端到端实测：验证原始 `agent_tokens` 集合 `403` 封闭、一次性 `ktab_pat_` 令牌签发与吊销后即时 `401`、`GET/POST /api/ktab/agent/{workspace,apply}` 双用户隔离（跨用户 ID `403`）、二次提交 `changed: false` 严格幂等、大规模同步熔断 `409`、浏览器「账号与安全」顶部账号卡片滚动位移 `0px`、一次性明文复制与二次确认吊销交互及底部 Dock 同步渲染（`0` ConsoleError）。
-- **关联文档更新**：[`.wiki/README.md`](./README.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-35`）、[`06-adr-decisions.md`](./06-adr-decisions.md)（`ADR-013`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+- **关联文档更新**：[`.wiki/README.md`](./README.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-36`）、[`06-adr-decisions.md`](./06-adr-decisions.md)（`ADR-013`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
+## v1.2.11 — 扩展新标签页自动弹出独立顶层同源小窗唤起 Bitwarden Passkey、验完穿透存储分区秒关回填（2026-12-24）
+
+- **迭代目标**：解决 Chrome 禁止第三方扩展（Bitwarden / 1Password 插件）向 `chrome-extension://` 新标签页内嵌 `<iframe>` 注入 Content Script 导致无法拉起 Bitwarden Passkey 的问题，实现扩展内点击 Passkey 登录/绑定自动弹出轻量独立顶层同源小窗拉起 Bitwarden、验证成功瞬间穿透三方存储分区回传会话并自动关闭小窗。
+- **核心变更**：
+  - `[web/auth]` 新建 [`passkeyPopupBridge.ts`](../packages/web/src/auth/passkeyPopupBridge.ts) 与按需懒加载极轻视图 [`PasskeyPopupWindow.tsx`](../packages/web/src/components/auth/PasskeyPopupWindow.tsx)，更新 [`passkeyClient.ts`](../packages/web/src/auth/passkeyClient.ts)、[`main.tsx`](../packages/web/src/main.tsx)、[`AuthPage.tsx`](../packages/web/src/components/AuthPage.tsx) & [`PasskeySection.tsx`](../packages/web/src/components/settings/account/PasskeySection.tsx)：
+    - 在 `isRunningInExtensionHost() === true` 时，`loginWithPasskey` 与 `registerPasskey` 自动打开居中顶层 `http(s)://` 小窗（`main.tsx` 识别 `?ktab_pk_popup=login|register&nonce=...` 直接渲染极轻卡片，跳过重型工作台初始化实现 10ms 秒开）；
+    - URL 仅携带一次性随机 hex `nonce`（零 Token/邮箱外泄），通过同源 `POPUP_READY` → `POPUP_INIT` 内存握手，预留 `220ms` 供 Bitwarden Content Script 完成注入并支持浏览器手势激活一键点击回退，验证通过后经 `window.opener.postMessage` 穿透 Chrome 三方存储分区回传结果并在 `260ms` 后自动 `window.close()`。
+  - `[test]` [`web-optimizations.test.ts`](../packages/web/tests/web-optimizations.test.ts) & [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：新增 `passkeyPopupBridge` 随机 `nonce` 校验、URL 零凭据泄漏、消息信封防伪造及无 `noopener`/零 `backdrop-filter` 守卫单测。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **76/76** 通过：`shared` 38 + `server` 20 + `web` 18）、`pnpm run build`（全包 0 错误，独立 `PasskeyPopupWindow` 懒加载分包仅 ~4 kB）。
+- **关联文档更新**：[`.wiki/README.md`](./README.md)、[`04-extension-and-bridge.md`](./04-extension-and-bridge.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-35`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
+## v1.2.10 — 浏览器扩展 ZIP 内置入镜像/OTA 同源直下（零 GitHub 依赖）、右上角安装引导手册弹窗与发版流精简（2026-12-24）
+
+- **迭代目标**：将 Chrome / Edge 扩展包直接内置打包进服务端静态目录（`/ktab-extension.zip`），在普通网页右上角新增「扩展」按钮与开发者模式 4 步图文安装手册（100% 走自有服务器同源直下、零 GitHub 依赖），同时移除冗余的独立扩展发版流水线。
+- **核心变更**：
+  - `[scripts/docker/ci]` 新建 [`scripts/pack-extension-zip.mjs`](../scripts/pack-extension-zip.mjs)（纯 Node `deflateRawSync` + IEEE 802.3 CRC-32 标准 PKZIP 归档器，零外部 `zip` 二进制依赖），更新根 [`package.json`](../package.json)、[`Dockerfile`](../Dockerfile)、[`.gitignore`](../.gitignore)、[`main.pb.js`](../packages/server/pb_hooks/main.pb.js)、[`sw.js`](../packages/web/public/sw.js) 与 [`release.yml`](../.github/workflows/release.yml)，删除 `.github/workflows/release-ext.yml`：构建镜像与 OTA 包时自动将 `/ktab-extension.zip`（约 38.5 KB）内置入 `pb_public/`，下发 `Content-Disposition: attachment` 且在 `sw.js` 中跳过缓存拦截。
+  - `[web]` 新建 [`ExtensionGuideModal.tsx`](../packages/web/src/components/ExtensionGuideModal.tsx)（按需 `React.lazy` 分包 + 悬停预热，严格固定 `ModalShell` `header`/`footer` 插槽，0 `backdrop-filter`），更新 [`TopDock.tsx`](../packages/web/src/components/TopDock.tsx)、[`GeneralTab.tsx`](../packages/web/src/components/settings/GeneralTab.tsx)、[`SettingsModal.tsx`](../packages/web/src/components/SettingsModal.tsx) & [`App.tsx`](../packages/web/src/App.tsx)：普通网页（`!isRunningInExtensionHost()`）右上角展示「扩展」胶囊按钮（已运行在扩展新标签页宿主内时自动收起，同时在设置「常规与交互」底部保留常驻入口），提供本服一键直下 ZIP、`chrome://extensions/` 与 `edge://extensions/` 一键复制、微缩界面示意图及当前服务地址一键复制。
+  - `[test]` [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：新增 `ExtensionGuideModal` 结构/零 GitHub 外链守卫、`sw.js` `/ktab-extension.zip` 绕过守卫及纯 Node PKZIP CRC-32 标准向量与归档结构单测。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **75/75** 通过：`shared` 38 + `server` 20 + `web` 17）、`pnpm run build`（0 错误）、系统 `unzip -t packages/web/dist/ktab-extension.zip` 全部 10 个文件校验 `OK`。
+  - 服务端直下实测：本地 `ktab-pocketbase` 容器 `GET http://localhost:8090/ktab-extension.zip` 返回 `HTTP 200`（`application/zip` + `attachment; filename="ktab-extension.zip"`）。
+- **关联文档更新**：[`README.md`](../README.md)、[`.wiki/README.md`](./README.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`04-extension-and-bridge.md`](./04-extension-and-bridge.md)、[`07-iteration-log.md`](./07-iteration-log.md)。
 
 ---
 
@@ -35,7 +63,7 @@
 - **迭代目标**：将 WebAuthn `KTAB_RP_ID` / `KTAB_RP_ORIGINS` 默认升级为**留空零配置自动适配模式**（免改 `.env` 同时兼容本机 `localhost:5178` / `localhost:8090` 与任意 Lucky 反代 HTTPS 多域名），根治 `127.0.0.1` 纯 IP 报英文 `This is an invalid domain.` 及 `http://localhost:8090` 报 `未授权的 WebAuthn Origin` 的问题。
 - **核心变更**：
   - `[server]` [`ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js)、[`.env`](../packages/server/.env)、[`.env.example`](../packages/server/.env.example) & [`README.md`](../README.md)：`KTAB_RP_ID` 与 `KTAB_RP_ORIGINS` 默认留空，按请求 `Origin` / `X-Forwarded-Host` 动态签发 `rpId` 并将精确发起 `Origin` 锁入 HMAC `challengeToken.o`（防跨端口混用）；显式配置白名单时亦支持多源动态 `rpId` 与本机 `5178/8090` 回环兼容。
-  - `[web/extension]` 新建 [`passkeyDomain.ts`](../packages/web/src/auth/passkeyDomain.ts)，更新 [`passkeyClient.ts`](../packages/web/src/auth/passkeyClient.ts) 与 [`newtab.html`](../packages/extension/public/newtab.html)：在纯 IP 访问或 `rpId` 不匹配时直接给出可操作的中文排障指引（如自动提示改用 `http://localhost:8090`），并将扩展本地 PocketBase 快捷预设由 `http://127.0.0.1:8090` 改为 `http://localhost:8090`。
+  - `[web/extension]` 新建 [`passkeyDomain.ts`](../packages/web/src/auth/passkeyDomain.ts)，更新 [`passkeyClient.ts`](../packages/web/src/auth/passkeyClient.ts)、[`UpdateTab.tsx`](../packages/web/src/components/settings/UpdateTab.tsx) 与 [`newtab.html`](../packages/extension/public/newtab.html)：在纯 IP 访问或 `rpId` 不匹配时直接给出可操作的中文排障指引（如自动提示改用 `http://localhost:8090`），将扩展本地 PocketBase 快捷预设由 `http://127.0.0.1:8090` 改为 `http://localhost:8090`；同时增强 [`Dockerfile`](../Dockerfile)、[`.dockerignore`](../.dockerignore) 与 [`write-version-json.mjs`](../scripts/write-version-json.mjs) 通过 BuildKit 只读挂载 `.git/HEAD` 零 `git` 二进制解析真实 8 位 Commit 哈希（消除本地 `docker compose up -d --build` 显示 `commit unknown` 的问题）。
   - `[test]` [`pbHarness.mjs`](../packages/server/tests/pbHarness.mjs)、[`ktab_admin_and_auth.test.mjs`](../packages/server/tests/ktab_admin_and_auth.test.mjs) & [`web-optimizations.test.ts`](../packages/web/tests/web-optimizations.test.ts)：补齐 Goja `$security.equal` 真实 HMAC 校验，新增 `5178 + 8090` 双端口共享 `localhost` RP ID、混合多源动态 `rpId`、纯生产环境严格阻断回环以及前端纯 IP/`SecurityError` 中文转换单测。
 - **验证与实测结果**：
   - 单测与构建：`pnpm test`（全仓 **74/74** 通过：`shared` 38 + `server` 20 + `web` 16）、`pnpm run build`（`shared` / `web` / `extension` 0 错误）、`@ktab/cf-worker` `tsc --noEmit` 0 错误。

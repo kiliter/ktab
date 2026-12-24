@@ -59,8 +59,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept PocketBase API / SSE streams or live version.json probes
-  if (url.pathname.startsWith('/api/') || url.pathname === '/version.json') {
+  // Never intercept PocketBase API / SSE streams, live version.json probes, or direct extension ZIP downloads
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/version.json' ||
+    url.pathname === '/ktab-extension.zip'
+  ) {
     return;
   }
 

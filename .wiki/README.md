@@ -62,11 +62,11 @@ ktab/
 │   └── ktab-agent/SKILL.md             # 纯 curl 调用 /api/ktab/agent/{workspace,apply} 的本地 AI Agent 编排技能
 ├── .github/workflows/
 │   ├── release.yml                     # v* 标签自动构建多架构 GHCR Docker 镜像 + ktab-ota-v*.tar.gz & .sha256 在线更新包
-│   ├── deploy-web.yml                  # Web 构建与 rsync 增量部署（纯前端零重启）
-│   └── release-ext.yml                 # ext-v* 标签自动构建打包扩展 Release
+│   └── deploy-web.yml                  # main 分支 CI 构建测试与可选 SSH rsync 增量部署
 ├── scripts/
 │   ├── sync-brand-icons.mjs            # 扫描品牌图标目录生成 brand-index.json
-│   ├── write-version-json.mjs          # 生成统一版本元数据 version.json
+│   ├── pack-extension-zip.mjs          # 纯 Node PKZIP 归档器（将扩展打入服务端同源静态包 /ktab-extension.zip）
+│   ├── write-version-json.mjs          # 生成统一版本元数据 version.json（支持零 git 二进制解析 .git/HEAD）
 │   └── pack-ota-release.mjs            # 纯 Node POSIX USTAR 打包 ktab-ota-v*.tar.gz + .sha256
 ├── demo/ & demo-v1-snapshot/           # 只读历史 UI 演示定稿（未经指示禁止修改）
 └── packages/
@@ -77,7 +77,7 @@ ktab/
     │   └── src/
     │       ├── App.tsx                 # 主工作台编排 + 低频重弹窗/登录页 React.lazy 按需分包与悬停预取
     │       ├── api/ktabHttpClient.ts   # 统一 HTTP JSON 请求、鉴权 PB 客户端构造与错误提取
-    │       ├── auth/                   # sessionClient / passkeyClient / passkeyDomain / totpClient / adminUsersClient / agentTokenClient / webauthnClient / webdavClient / updateClient
+    │       ├── auth/                   # sessionClient / passkeyClient / passkeyDomain / passkeyPopupBridge / totpClient / adminUsersClient / agentTokenClient / webauthnClient / webdavClient / updateClient
     │       ├── bridge/extensionBridge.ts # Extension <-> Web postMessage 桥接客户端
     │       ├── db/localDb.ts           # IndexedDB ktab_local_v1（按脏表增量落盘）+ localStorage fastSnap
     │       ├── sync/syncEngine.ts      # Outbox 冲洗（含字段长度夹紧）+ 增量拉取 + SSE + BroadcastChannel
@@ -85,8 +85,8 @@ ktab/
     │       ├── utils/                  # wallpaperTone.ts / qrCodeSvg.ts / browserIo.ts / staticCacheRefresh.ts（静态资源偏斜检测与原子清缓存重载）
     │       ├── hooks/                  # useWorkspacePersistence / useWorkspaceSync / useExtensionBridgeSync / useWorkspaceActions / useStaticAssetUpdatePrompt / useTimeoutRef / useDismissibleLayer
     │       ├── hooks/actions/          # useBookmarkActions / useGroupWallpaperActions / useBackupActions
-    │       ├── components/             # TopDock / BottomDock / HeroClock / PrismSearchBar / CalendarWidget / ShortcutCard / EnvHudPopover / AssetUpdateBanner / DaylightCanvas / LiquidPrismCanvas / GoldParticleCanvas / ContextMenu / ConfirmDialog / SetupWizardPage / AuthPage / SettingsModal / ShortcutModal / QuickCaptureModal / ...
-    │       ├── components/auth/        # AuthCardLayout.tsx（首启向导与登录页共享壳）
+    │       ├── components/             # TopDock / BottomDock / HeroClock / PrismSearchBar / CalendarWidget / ShortcutCard / EnvHudPopover / AssetUpdateBanner / ExtensionGuideModal / DaylightCanvas / LiquidPrismCanvas / GoldParticleCanvas / ContextMenu / ConfirmDialog / SetupWizardPage / AuthPage / SettingsModal / ShortcutModal / QuickCaptureModal / ...
+    │       ├── components/auth/        # AuthCardLayout.tsx / PasskeyPopupWindow.tsx（扩展内拉起顶层 Bitwarden 认证小窗）
     │       ├── components/shortcut/    # ShortcutCatalogGrid.tsx / ShortcutCustomForm.tsx
     │       ├── components/settings/    # GeneralTab / AppearanceTab / SearchTab / AccountTab / BackupTab / UpdateTab
     │       ├── components/settings/account/ # PasskeySection / TotpSection / AgentTokenSection / AdminUsersSection
