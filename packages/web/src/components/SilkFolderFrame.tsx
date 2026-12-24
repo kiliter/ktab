@@ -303,16 +303,6 @@ export const DragOverlayFolder: React.FC<{
           >
             {folder.title}
           </span>
-          <span
-            className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded shrink-0"
-            style={{
-              color: 'var(--silk-meta)',
-              border: '1px solid var(--silk-soft)',
-              background: 'rgba(var(--silk-veil-rgb), 0.5)',
-            }}
-          >
-            {activeRows}×{activeCols}
-          </span>
         </div>
       )}
 
@@ -759,19 +749,6 @@ const SilkFolderFrameInner: React.FC<Props> = ({
               {folder.title}
             </span>
           )}
-
-          <span
-            className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded shrink-0"
-            style={{
-              color: 'var(--silk-meta)',
-              border: '1px solid var(--silk-soft)',
-              background: 'rgba(var(--silk-veil-rgb), 0.58)',
-            }}
-          >
-            {items.length > activeRows * activeCols
-              ? `${activeRows}×${activeCols} · ${items.length}`
-              : `${activeRows}×${activeCols}`}
-          </span>
 
           {/* 右上悬停工具按钮：重命名 / 切换核色 / 解散文件夹 */}
           <div className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-1 opacity-0 group-hover/folder:opacity-100 focus-within:opacity-100 transition-opacity">

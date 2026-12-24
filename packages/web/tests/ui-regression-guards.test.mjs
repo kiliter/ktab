@@ -293,6 +293,36 @@ test("Silksong iridescent resizable folder & spindle-faceted .hud-corners guard:
   assert.match(app, /computeFreeGridDropUpdate/, "App.tsx must support free-position drag drop onto arbitrary empty slots");
   assert.match(app, /DragOverlayFolder/, "App.tsx must render DragOverlayFolder in DragOverlay when dragging a folder");
   assert.match(app, /WORKSPACE_ROOT_DROPPABLE_ID/, "App.tsx must support dragging items out of a folder back to desktop");
+  assert.match(
+    app,
+    /<DragOverlay[\s\S]*pointerEvents:\s*'none'/,
+    "DragOverlay portaled to document.body must keep pointerEvents: 'none' so wheel scrolling reaches scroll containers during drag"
+  );
+  assert.match(
+    app,
+    /window\.addEventListener\('wheel',\s*handleDragWheel,\s*\{\s*passive:\s*false\s*\}\)/,
+    "App.tsx must support wheel scrolling during active drag and sync drop target"
+  );
+  assert.match(
+    css,
+    /\.ktab-scroll[\s\S]*?overflow-anchor:\s*none/,
+    ".ktab-scroll must set overflow-anchor: none so Chrome Scroll Anchoring never shifts scrollTop when dragging items upward"
+  );
+  assert.match(
+    app,
+    /autoScroll=\{false\}/,
+    "DndContext must disable background autoScroll in favor of explicit drag-time wheel scrolling so mid-canvas upward moves never auto-scroll"
+  );
+  assert.match(
+    app,
+    /dragMinRows/,
+    "Free grid drag row count must be monotonic during drag and preserved on drop so moving upward never shrinks scrollHeight"
+  );
+  assert.equal(
+    /\{activeRows\}×\{activeCols\}/.test(folderComp),
+    false,
+    "SilkFolderFrame must not display redundant rows×cols size pill in folder header"
+  );
 
   const menu = readWebFile("components/ContextMenu.tsx");
   assert.match(menu, /新建文件夹/);

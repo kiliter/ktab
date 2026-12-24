@@ -280,7 +280,23 @@ export function App() {
     typeof window !== 'undefined' ? window.innerWidth : 1440
   );
   const [overFolderId, setOverFolderId] = useState<string | null>(null);
+  // 拖拽期与松手后短暂保底的画布行数（只扩不缩，松手后若仍在下方视口则保底防跳屏，随用户向上滚回自然收回）
+  const [dragMinRows, setDragMinRows] = useState(0);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const desktopGridRef = useRef<HTMLDivElement | null>(null);
+  const lastDragSnapshotRef = useRef<{
+    activeId: string;
+    overId: string | null;
+    translated: { left: number; top: number; width: number; height: number } | null;
+  } | null>(null);
+  const latestFreeDropTargetRef = useRef<{
+    col: number;
+    row: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const pendingWheelDeltaRef = useRef(0);
+  const pendingWheelRafRef = useRef<number | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [toast, setToast] = useState<NoticeToast | null>(null);
@@ -835,34 +851,12 @@ export function App() {
     return snap;
   }, [freeGridLayout]);
 
-  const handleDragStart = useCallback((event: DragStartEvent) => {
-    const id = String(event.active.id);
-    setActiveDragId(id);
-    setDragPreview(null);
-    setFreeDropTarget(null);
-    const folderId = parseFolderSortableId(id);
-    if (folderId) {
-      const rect = event.active.rect.current.initial;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        setActiveDragFolderSize({ width: rect.width, height: rect.height });
-      } else {
-        const el = document.querySelector(`[data-folder-frame-id="${folderId}"]`);
-        const domRect = el?.getBoundingClientRect();
-        setActiveDragFolderSize(
-          domRect ? { width: domRect.width, height: domRect.height } : null
-        );
-      }
-    } else {
-      setActiveDragFolderSize(null);
-    }
-    setOverFolderId(null);
-    setContextMenu(null);
-  }, []);
-
-  const handleDragMove = useCallback(
-    (event: DragMoveEvent) => {
-      const activeId = String(event.active.id);
-      const overId = event.over ? String(event.over.id) : null;
+  const recomputeFreeDropTarget = useCallback(
+    (
+      activeId: string,
+      overId: string | null,
+      translated: { left: number; top: number; width: number; height: number } | null
+    ) => {
       const draggedFolderId = parseFolderSortableId(activeId);
 
       // 若悬停在 Dock 或文件夹内部（拖 Link 时），隐藏桌面自由预占框
@@ -872,13 +866,13 @@ export function App() {
           parseFolderDroppableId(overId) !== null ||
           bookmarkToFolderMap.has(overId)
         ) {
+          latestFreeDropTargetRef.current = null;
           setFreeDropTarget((prev) => (prev ? null : prev));
           return;
         }
       }
 
       const gridEl = desktopGridRef.current;
-      const translated = event.active.rect.current.translated;
       if (!gridEl || !translated) return;
 
       const gridRect = gridEl.getBoundingClientRect();
@@ -915,6 +909,10 @@ export function App() {
       );
       const row = Math.max(0, Math.round((anchorY - gridRect.top) / stepY));
 
+      const nextTarget = { col, row, w: movingW, h: movingH };
+      latestFreeDropTargetRef.current = nextTarget;
+      const neededRows = row + movingH + 1;
+      setDragMinRows((prev) => (neededRows > prev ? Math.min(80, neededRows) : prev));
       setFreeDropTarget((prev) =>
         prev &&
         prev.col === col &&
@@ -922,10 +920,167 @@ export function App() {
         prev.w === movingW &&
         prev.h === movingH
           ? prev
-          : { col, row, w: movingW, h: movingH }
+          : nextTarget
       );
     },
     [activeGroupFolders, bookmarkToFolderMap, effectiveGridCols, rowHeightPx]
+  );
+
+  // 拖拽期间支持原生滚轮/触控板滚动（优先滚指针下方可滚动文件夹，否则滚主桌面并触底按需扩行；空闲态 0 监听）
+  useEffect(() => {
+    if (!activeDragId) {
+      pendingWheelDeltaRef.current = 0;
+      if (pendingWheelRafRef.current !== null) {
+        window.cancelAnimationFrame(pendingWheelRafRef.current);
+        pendingWheelRafRef.current = null;
+      }
+      return;
+    }
+
+    const mainEl = mainScrollRef.current;
+
+    const syncDropTargetAfterScroll = () => {
+      const snap = lastDragSnapshotRef.current;
+      if (snap && snap.translated) {
+        recomputeFreeDropTarget(snap.activeId, snap.overId, snap.translated);
+      }
+    };
+
+    const flushPendingScroll = () => {
+      pendingWheelRafRef.current = null;
+      const el = mainScrollRef.current;
+      const remain = pendingWheelDeltaRef.current;
+      pendingWheelDeltaRef.current = 0;
+      if (!el || Math.abs(remain) < 0.5) return;
+      el.scrollTop += remain;
+      syncDropTargetAfterScroll();
+    };
+
+    const handleDragWheel = (e: WheelEvent) => {
+      const el = mainScrollRef.current;
+      if (!el) return;
+
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 32;
+      else if (e.deltaMode === 2) dy *= el.clientHeight || 600;
+      if (dy === 0) return;
+
+      // 1. 优先检查指针正下方是否处于可沿当前方向滚动的内层 .ktab-scroll（例如超容量的文件夹内部列表）
+      const hitEls = document.elementsFromPoint(e.clientX, e.clientY);
+      for (const hit of hitEls) {
+        if (hit === el) break;
+        if (hit instanceof HTMLElement && hit.classList.contains('ktab-scroll')) {
+          const canDown = dy > 0 && hit.scrollTop + hit.clientHeight < hit.scrollHeight - 1;
+          const canUp = dy < 0 && hit.scrollTop > 1;
+          if (canDown || canUp) {
+            e.preventDefault();
+            hit.scrollTop += dy;
+            return;
+          }
+        }
+      }
+
+      // 2. 驱动主工作台 <main> 滚轮滚动；向下触底时按需扩充画布行数，让空桌面也能一路往下滚摆图案
+      e.preventDefault();
+      const maxScrollBefore = Math.max(0, el.scrollHeight - el.clientHeight);
+      const beforeTop = el.scrollTop;
+      const targetTop = beforeTop + dy;
+
+      if (dy > 0 && targetTop >= maxScrollBefore - rowHeightPx) {
+        const extraNeed = Math.max(2, Math.ceil(dy / (rowHeightPx + FREE_GRID_GAP_Y)) + 1);
+        setDragMinRows((prev) =>
+          Math.min(80, Math.max(prev, freeGridLayout.totalRows + 3, 4) + extraNeed)
+        );
+        // 若当前 scrollHeight 尚不足以吃下全部 dy，把溢出量留到下一帧新行挂载后补滚
+        const overflow = targetTop - maxScrollBefore;
+        if (overflow > 0) {
+          pendingWheelDeltaRef.current += overflow;
+          if (pendingWheelRafRef.current === null) {
+            pendingWheelRafRef.current = window.requestAnimationFrame(flushPendingScroll);
+          }
+        }
+      }
+
+      el.scrollTop = Math.max(0, targetTop);
+      syncDropTargetAfterScroll();
+    };
+
+    window.addEventListener('wheel', handleDragWheel, { passive: false });
+    mainEl?.addEventListener('scroll', syncDropTargetAfterScroll, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', handleDragWheel);
+      mainEl?.removeEventListener('scroll', syncDropTargetAfterScroll);
+      if (pendingWheelRafRef.current !== null) {
+        window.cancelAnimationFrame(pendingWheelRafRef.current);
+        pendingWheelRafRef.current = null;
+      }
+      pendingWheelDeltaRef.current = 0;
+    };
+  }, [activeDragId, freeGridLayout.totalRows, recomputeFreeDropTarget, rowHeightPx]);
+
+  const handleDragStart = useCallback(
+    (event: DragStartEvent) => {
+      const id = String(event.active.id);
+      setActiveDragId(id);
+      setDragPreview(null);
+      setFreeDropTarget(null);
+      latestFreeDropTargetRef.current = null;
+      setDragMinRows(Math.max(freeGridLayout.totalRows + 3, 4));
+      const initRect = event.active.rect.current.initial;
+      lastDragSnapshotRef.current = {
+        activeId: id,
+        overId: null,
+        translated: initRect
+          ? {
+              left: initRect.left,
+              top: initRect.top,
+              width: initRect.width,
+              height: initRect.height,
+            }
+          : null,
+      };
+      const folderId = parseFolderSortableId(id);
+      if (folderId) {
+        const rect = event.active.rect.current.initial;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          setActiveDragFolderSize({ width: rect.width, height: rect.height });
+        } else {
+          const el = document.querySelector(`[data-folder-frame-id="${folderId}"]`);
+          const domRect = el?.getBoundingClientRect();
+          setActiveDragFolderSize(
+            domRect ? { width: domRect.width, height: domRect.height } : null
+          );
+        }
+      } else {
+        setActiveDragFolderSize(null);
+      }
+      setOverFolderId(null);
+      setContextMenu(null);
+    },
+    [freeGridLayout.totalRows]
+  );
+
+  const handleDragMove = useCallback(
+    (event: DragMoveEvent) => {
+      const activeId = String(event.active.id);
+      const overId = event.over ? String(event.over.id) : null;
+      const translated = event.active.rect.current.translated;
+      const rectSnap = translated
+        ? {
+            left: translated.left,
+            top: translated.top,
+            width: translated.width,
+            height: translated.height,
+          }
+        : null;
+      lastDragSnapshotRef.current = {
+        activeId,
+        overId,
+        translated: rectSnap,
+      };
+      recomputeFreeDropTarget(activeId, overId, rectSnap);
+    },
+    [recomputeFreeDropTarget]
   );
 
   const handleDragOver = useCallback(
@@ -936,6 +1091,9 @@ export function App() {
         return;
       }
       const overId = event.over ? String(event.over.id) : null;
+      if (lastDragSnapshotRef.current && lastDragSnapshotRef.current.activeId === activeId) {
+        lastDragSnapshotRef.current.overId = overId;
+      }
       if (!overId) {
         setOverFolderId(null);
         return;
@@ -948,6 +1106,7 @@ export function App() {
 
       if (overId === BOTTOM_DOCK_DROPPABLE_ID) {
         setOverFolderId(null);
+        latestFreeDropTargetRef.current = null;
         setFreeDropTarget(null);
         return;
       }
@@ -959,6 +1118,7 @@ export function App() {
       const targetFolderId = directFolderId ?? bookmarkToFolderMap.get(overId) ?? null;
       if (targetFolderId) {
         setOverFolderId(targetFolderId);
+        latestFreeDropTargetRef.current = null;
         setFreeDropTarget(null);
         if (currentFolderId !== targetFolderId) {
           setDragPreview({
@@ -975,28 +1135,85 @@ export function App() {
       if (dragPreview && dragPreview.targetFolderId !== null) {
         setDragPreview(null);
       }
+      if (lastDragSnapshotRef.current?.translated) {
+        recomputeFreeDropTarget(activeId, overId, lastDragSnapshotRef.current.translated);
+      }
     },
-    [bookmarkToFolderMap, dragPreview]
+    [bookmarkToFolderMap, dragPreview, recomputeFreeDropTarget]
   );
+
+  // 切换分组时重置画布保底行数；非拖拽状态下当用户向上滚回顶部时自动收回多余保底空行
+  useEffect(() => {
+    setDragMinRows(0);
+  }, [activeGroupId]);
+
+  useEffect(() => {
+    if (activeDragId || dragMinRows <= 0) return;
+    const mainEl = mainScrollRef.current;
+    if (!mainEl) {
+      setDragMinRows(0);
+      return;
+    }
+
+    const rowStep = rowHeightPx + FREE_GRID_GAP_Y;
+    const trimFloorOnScroll = () => {
+      if (mainEl.scrollTop <= 2) {
+        setDragMinRows(0);
+        return;
+      }
+      // 保留恰好撑住当前视口底部的行数，随用户向上滚回平滑收回，绝不跳屏
+      const paddingOffset = 160;
+      const neededForViewport = Math.ceil(
+        Math.max(0, mainEl.scrollTop + mainEl.clientHeight - paddingOffset) / rowStep
+      );
+      if (neededForViewport <= freeGridLayout.totalRows) {
+        setDragMinRows(0);
+      } else {
+        setDragMinRows((prev) => (neededForViewport < prev ? neededForViewport : prev));
+      }
+    };
+
+    mainEl.addEventListener('scroll', trimFloorOnScroll, { passive: true });
+    return () => {
+      mainEl.removeEventListener('scroll', trimFloorOnScroll);
+    };
+  }, [activeDragId, dragMinRows, freeGridLayout.totalRows, rowHeightPx]);
+
+  const computePostDropFloorRows = useCallback(() => {
+    const mainEl = mainScrollRef.current;
+    if (!mainEl || mainEl.scrollTop <= 2) return 0;
+    const rowStep = rowHeightPx + FREE_GRID_GAP_Y;
+    const paddingOffset = 160;
+    const needed = Math.ceil(
+      Math.max(0, mainEl.scrollTop + mainEl.clientHeight - paddingOffset) / rowStep
+    );
+    return needed > freeGridLayout.totalRows ? Math.min(80, needed) : 0;
+  }, [freeGridLayout.totalRows, rowHeightPx]);
 
   const handleDragCancel = useCallback(() => {
     setActiveDragId(null);
     setActiveDragFolderSize(null);
     setDragPreview(null);
     setFreeDropTarget(null);
+    latestFreeDropTargetRef.current = null;
     setOverFolderId(null);
-  }, []);
+    setDragMinRows(computePostDropFloorRows());
+    lastDragSnapshotRef.current = null;
+  }, [computePostDropFloorRows]);
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       const { active, over } = event;
       const previewSnapshot = dragPreview;
-      const dropSnapshot = freeDropTarget;
+      const dropSnapshot = latestFreeDropTargetRef.current ?? freeDropTarget;
       setActiveDragId(null);
       setActiveDragFolderSize(null);
       setDragPreview(null);
       setFreeDropTarget(null);
+      latestFreeDropTargetRef.current = null;
       setOverFolderId(null);
+      setDragMinRows(computePostDropFloorRows());
+      lastDragSnapshotRef.current = null;
 
       const activeId = String(active.id);
       const overId = over ? String(over.id) : null;
@@ -1086,6 +1303,7 @@ export function App() {
       actions,
       bookmarkToFolderMap,
       buildCurrentGridSeedSnapshot,
+      computePostDropFloorRows,
       dragPreview,
       effectiveGridCols,
       folderItemsMap,
@@ -1188,11 +1406,10 @@ export function App() {
     [setUserSession, pushSyncEvent, pushNotice]
   );
 
-  const visibleGridRowCount = Math.max(
-    freeGridLayout.totalRows + (activeDragId ? 3 : 0),
-    freeDropTarget ? freeDropTarget.row + freeDropTarget.h + 1 : 0,
-    4
-  );
+  // 拖拽期与松手保底期均使用单调不回缩的 dragMinRows，配合 overflow-anchor: none 彻底杜绝向上移动或松手时画布跳动上翻
+  const visibleGridRowCount = activeDragId
+    ? Math.max(freeGridLayout.totalRows + 3, dragMinRows, 4)
+    : Math.max(freeGridLayout.totalRows, dragMinRows, 4);
 
   const bootLoadingPill = (
     <div className="relative z-20 glass-pill rounded-full px-5 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-[#5C4E3A]">
@@ -1272,6 +1489,7 @@ export function App() {
   return (
     <div
       data-wp-tone={wallpaperTone}
+      data-ktab-dragging={activeDragId ? 'true' : undefined}
       className="h-screen w-screen overflow-hidden flex flex-col relative"
       onContextMenu={(e) => {
         if (isEditableTarget(e.target)) return;
@@ -1359,6 +1577,7 @@ export function App() {
 
       <DndContext
         sensors={sensors}
+        autoScroll={false}
         collisionDetection={workspaceCollisionDetection}
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
@@ -1366,7 +1585,10 @@ export function App() {
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
-        <main className="ktab-scroll relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+        <main
+          ref={mainScrollRef}
+          className="ktab-scroll relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
+        >
           <div
             className={`w-full max-w-[1260px] mx-auto px-6 pt-[68px] ${
               appearance.showBottomDock ? 'pb-32' : 'pb-24'
@@ -1374,11 +1596,7 @@ export function App() {
           >
             <WorkspaceRootDropZone
               minHeightPx={
-                Math.max(
-                  freeGridLayout.totalRows + (activeDragId ? 3 : 1),
-                  freeDropTarget ? freeDropTarget.row + freeDropTarget.h + 2 : 0,
-                  5
-                ) *
+                Math.max(visibleGridRowCount + (activeDragId ? 1 : 0), 5) *
                 (rowHeightPx + FREE_GRID_GAP_Y)
               }
             >
@@ -1555,7 +1773,12 @@ export function App() {
         )}
 
         {createPortal(
-          <DragOverlay dropAnimation={DROP_ANIMATION} zIndex={110}>
+          <DragOverlay
+            dropAnimation={DROP_ANIMATION}
+            zIndex={110}
+            className="pointer-events-none"
+            style={{ pointerEvents: 'none' }}
+          >
             {activeDragFolder ? (
               <DragOverlayFolder
                 folder={activeDragFolder}

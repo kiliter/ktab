@@ -1031,6 +1031,11 @@ body {
 .ktab-scroll {
   scrollbar-width: thin;
   scrollbar-color: rgba(160, 132, 82, 0.28) transparent;
+  overflow-anchor: none;
+}
+
+.free-grid-canvas {
+  overflow-anchor: none;
 }
 
 .ktab-scroll::-webkit-scrollbar {
@@ -1958,6 +1963,11 @@ body {
 }
 
 /* 自由网格拖拽期 1:1 虚化落点引导槽（仅拖拽期间渲染，空闲态 0 DOM 节点） */
+[data-ktab-dragging="true"],
+[data-ktab-dragging="true"] * {
+  cursor: grabbing !important;
+}
+
 .free-grid-guide-slot {
   border: 1px dashed rgba(168, 136, 78, 0.34);
   background: rgba(255, 253, 248, 0.16);
