@@ -9,6 +9,7 @@ coverage/
 *.tsbuildinfo
 ktab-ota-*.tar.gz*
 ktab-extension-*.zip
+packages/web/public/ktab-extension.zip
 
 # Environment & local secrets
 .env

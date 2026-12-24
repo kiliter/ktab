@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   release-ota:
-    name: Build & Publish OTA Tarball + Extension Release
+    name: Build & Publish OTA Online Update Package
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -62,7 +62,6 @@ jobs:
         run: |
           pnpm build
           node scripts/pack-ota-release.mjs --version "${KTAB_VERSION}"
-          (cd packages/extension/dist && zip -r "../../../ktab-extension-v${KTAB_VERSION}.zip" .)
 
       - name: Publish GitHub Release with OTA & SHA-256 assets
         uses: softprops/action-gh-release@v2
@@ -83,10 +82,11 @@ jobs:
             # 或拉取最新稳定版
             docker pull ghcr.io/${{ github.repository }}:latest
             ```
+
+            > **浏览器扩展说明**：Chrome / Edge 扩展包已内置于服务端镜像与 OTA 热更新包中。首次安装只需打开你已部署的 `ktab` 网页点击右上角 **「扩展」** 即可直接从自有服务器下载并查看安装引导；已安装扩展的用户无需重复下载重装。
           files: |
             ktab-ota-v${{ steps.meta.outputs.version }}.tar.gz
             ktab-ota-v${{ steps.meta.outputs.version }}.tar.gz.sha256
-            ktab-extension-v${{ steps.meta.outputs.version }}.zip
 
   publish-docker:
     name: Build & Push Multi-Arch GHCR Docker Image

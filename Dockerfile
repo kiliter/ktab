@@ -5,7 +5,7 @@
 # ==============================================================================
 
 ARG PB_VERSION=0.25.9
-ARG KTAB_VERSION=1.2.9
+ARG KTAB_VERSION=1.2.10
 ARG KTAB_COMMIT=
 
 # Stage 1: 构建 @ktab/shared 与 @ktab/web 前端静态产物 + 生成 version.json
@@ -27,11 +27,15 @@ RUN pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
 
 COPY tsconfig.base.json ./
 COPY packages/shared ./packages/shared
+COPY packages/extension ./packages/extension
 COPY packages/web ./packages/web
+COPY scripts/pack-extension-zip.mjs ./scripts/pack-extension-zip.mjs
 COPY scripts/write-version-json.mjs ./scripts/write-version-json.mjs
 
 RUN --mount=type=bind,target=/ctx,readonly \
     pnpm --filter @ktab/shared build \
+    && pnpm --filter ./packages/extension build \
+    && node scripts/pack-extension-zip.mjs \
     && pnpm --filter ./packages/web build \
     && node scripts/write-version-json.mjs \
        --version "${KTAB_VERSION}" \

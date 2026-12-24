@@ -41,6 +41,7 @@ import { HeroClock } from './components/HeroClock';
 import { PrismSearchBar } from './components/PrismSearchBar';
 import { DragOverlayTile, ShortcutCard } from './components/ShortcutCard';
 import { TopDock } from './components/TopDock';
+import { isRunningInExtensionHost } from './bridge/extensionBridge';
 import { EMPTY_SECURITY } from './data/seedData';
 import { setMeta } from './db/localDb';
 import { useExtensionBridgeSync } from './hooks/useExtensionBridgeSync';
@@ -69,12 +70,17 @@ const loadSettingsModal = () =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }));
 const loadQuickCaptureModal = () =>
   import('./components/QuickCaptureModal').then((m) => ({ default: m.QuickCaptureModal }));
+const loadExtensionGuideModal = () =>
+  import('./components/ExtensionGuideModal').then((m) => ({
+    default: m.ExtensionGuideModal,
+  }));
 
 const LazyAuthPage = lazy(loadAuthPage);
 const LazySetupWizardPage = lazy(loadSetupWizardPage);
 const LazyShortcutModal = lazy(loadShortcutModal);
 const LazySettingsModal = lazy(loadSettingsModal);
 const LazyQuickCaptureModal = lazy(loadQuickCaptureModal);
+const LazyExtensionGuideModal = lazy(loadExtensionGuideModal);
 
 interface NoticeToast {
   id: number;
@@ -182,6 +188,8 @@ export function App() {
   const [editingItem, setEditingItem] = useState<BookmarkItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [extensionGuideOpen, setExtensionGuideOpen] = useState(false);
+  const inExtensionHost = useMemo(() => isRunningInExtensionHost(), []);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
@@ -577,10 +585,14 @@ export function App() {
   }, [syncNow, pushNotice]);
 
   const handleOpenQuickCapture = useCallback(() => setQuickCaptureOpen(true), []);
+  const handleOpenExtensionGuide = useCallback(() => setExtensionGuideOpen(true), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleOpenAuthPage = useCallback(() => setViewMode('auth'), []);
   const prefetchQuickCapture = useCallback(() => {
     void loadQuickCaptureModal();
+  }, []);
+  const prefetchExtensionGuide = useCallback(() => {
+    void loadExtensionGuideModal();
   }, []);
   const prefetchSettings = useCallback(() => {
     void loadSettingsModal();
@@ -765,6 +777,9 @@ export function App() {
           syncState={syncState}
           syncLogs={syncLogs}
           onTriggerSync={handleTriggerSync}
+          showExtensionEntry={!inExtensionHost}
+          onOpenExtensionGuide={handleOpenExtensionGuide}
+          onPrefetchExtensionGuide={prefetchExtensionGuide}
           onOpenPopupDemo={handleOpenQuickCapture}
           onOpenSettings={handleOpenSettings}
           hasSystemUpdate={hasSystemUpdate}
@@ -1035,6 +1050,10 @@ export function App() {
             onExportJson={actions.handleExportJson}
             onImportJson={actions.handleImportJson}
             onResetDemo={() => void actions.handleResetDemo()}
+            onOpenExtensionGuide={() => {
+              setSettingsOpen(false);
+              setExtensionGuideOpen(true);
+            }}
             onRequestConfirm={setConfirmDialog}
             onClose={() => setSettingsOpen(false)}
           />
@@ -1064,6 +1083,16 @@ export function App() {
                   : `已批量收藏 ${items.length} 个标签页`
               );
             }}
+          />
+        </Suspense>
+      )}
+
+      {extensionGuideOpen && (
+        <Suspense fallback={null}>
+          <LazyExtensionGuideModal
+            open={extensionGuideOpen}
+            userSession={userSession}
+            onClose={() => setExtensionGuideOpen(false)}
           />
         </Suspense>
       )}

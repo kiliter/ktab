@@ -7,6 +7,7 @@ import {
   MoreHorizontal,
   Pin,
   Plus,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   Settings,
@@ -37,6 +38,9 @@ interface Props {
   syncState: SyncConnectionState;
   syncLogs: SyncLogEntry[];
   onTriggerSync: () => void;
+  showExtensionEntry?: boolean;
+  onOpenExtensionGuide?: () => void;
+  onPrefetchExtensionGuide?: () => void;
   onOpenPopupDemo: () => void;
   onOpenSettings: () => void;
   hasSystemUpdate?: boolean;
@@ -65,6 +69,9 @@ export const TopDock: React.FC<Props> = React.memo(
     syncState,
     syncLogs,
     onTriggerSync,
+    showExtensionEntry = false,
+    onOpenExtensionGuide,
+    onPrefetchExtensionGuide,
     onOpenPopupDemo,
     onOpenSettings,
     hasSystemUpdate,
@@ -353,6 +360,25 @@ export const TopDock: React.FC<Props> = React.memo(
               </div>
             )}
           </div>
+
+          {/* Browser Extension Download & Setup Guide Button (shown on normal web pages) */}
+          {showExtensionEntry && onOpenExtensionGuide && (
+            <button
+              type="button"
+              onMouseEnter={onPrefetchExtensionGuide}
+              onFocus={onPrefetchExtensionGuide}
+              onClick={onOpenExtensionGuide}
+              className={`glass-pill rounded-full px-3 py-1.5 flex items-center gap-1.5 text-xs font-medium transition-all cursor-pointer ${
+                isDarkWp
+                  ? 'text-[#FAF7F0] hover:border-[#D4BA88]/70'
+                  : 'text-[#221F1C] hover:border-[#C2A46D]'
+              }`}
+              title="从当前服务器下载 ktab 浏览器扩展并查看安装引导"
+            >
+              <Puzzle className={`w-3.5 h-3.5 ${isDarkWp ? 'text-[#D4BA88]' : 'text-[#8E7347]'}`} />
+              <span className="hidden sm:inline">扩展</span>
+            </button>
+          )}
 
           {/* Quick Bookmark Capture Button */}
           <button

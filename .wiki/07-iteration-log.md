@@ -11,6 +11,20 @@
 
 ---
 
+## v1.2.10 — 浏览器扩展 ZIP 内置入镜像/OTA 同源直下（零 GitHub 依赖）、右上角安装引导手册弹窗与发版流精简（2026-12-24）
+
+- **迭代目标**：将 Chrome / Edge 扩展包直接内置打包进服务端静态目录（`/ktab-extension.zip`），在普通网页右上角新增「扩展」按钮与开发者模式 4 步图文安装手册（100% 走自有服务器同源直下、零 GitHub 依赖），同时移除冗余的独立扩展发版流水线。
+- **核心变更**：
+  - `[scripts/docker/ci]` 新建 [`scripts/pack-extension-zip.mjs`](../scripts/pack-extension-zip.mjs)（纯 Node `deflateRawSync` + IEEE 802.3 CRC-32 标准 PKZIP 归档器，零外部 `zip` 二进制依赖），更新根 [`package.json`](../package.json)、[`Dockerfile`](../Dockerfile)、[`.gitignore`](../.gitignore)、[`main.pb.js`](../packages/server/pb_hooks/main.pb.js)、[`sw.js`](../packages/web/public/sw.js) 与 [`release.yml`](../.github/workflows/release.yml)，删除 `.github/workflows/release-ext.yml`：构建镜像与 OTA 包时自动将 `/ktab-extension.zip`（约 38.5 KB）内置入 `pb_public/`，下发 `Content-Disposition: attachment` 且在 `sw.js` 中跳过缓存拦截。
+  - `[web]` 新建 [`ExtensionGuideModal.tsx`](../packages/web/src/components/ExtensionGuideModal.tsx)（按需 `React.lazy` 分包 + 悬停预热，严格固定 `ModalShell` `header`/`footer` 插槽，0 `backdrop-filter`），更新 [`TopDock.tsx`](../packages/web/src/components/TopDock.tsx)、[`GeneralTab.tsx`](../packages/web/src/components/settings/GeneralTab.tsx)、[`SettingsModal.tsx`](../packages/web/src/components/SettingsModal.tsx) & [`App.tsx`](../packages/web/src/App.tsx)：普通网页（`!isRunningInExtensionHost()`）右上角展示「扩展」胶囊按钮（已运行在扩展新标签页宿主内时自动收起，同时在设置「常规与交互」底部保留常驻入口），提供本服一键直下 ZIP、`chrome://extensions/` 与 `edge://extensions/` 一键复制、微缩界面示意图及当前服务地址一键复制。
+  - `[test]` [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：新增 `ExtensionGuideModal` 结构/零 GitHub 外链守卫、`sw.js` `/ktab-extension.zip` 绕过守卫及纯 Node PKZIP CRC-32 标准向量与归档结构单测。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **75/75** 通过：`shared` 38 + `server` 20 + `web` 17）、`pnpm run build`（0 错误）、系统 `unzip -t packages/web/dist/ktab-extension.zip` 全部 10 个文件校验 `OK`。
+  - 服务端直下实测：本地 `ktab-pocketbase` 容器 `GET http://localhost:8090/ktab-extension.zip` 返回 `HTTP 200`（`application/zip` + `attachment; filename="ktab-extension.zip"`）。
+- **关联文档更新**：[`README.md`](../README.md)、[`.wiki/README.md`](./README.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`04-extension-and-bridge.md`](./04-extension-and-bridge.md)、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.2.9 — 默认开启 WebAuthn Passkey 留空零配置自动适配模式与纯 IP 中文排障提示（2026-12-24）
 
 - **迭代目标**：将 WebAuthn `KTAB_RP_ID` / `KTAB_RP_ORIGINS` 默认升级为**留空零配置自动适配模式**（免改 `.env` 同时兼容本机 `localhost:5178` / `localhost:8090` 与任意 Lucky 反代 HTTPS 多域名），根治 `127.0.0.1` 纯 IP 报英文 `This is an invalid domain.` 及 `http://localhost:8090` 报 `未授权的 WebAuthn Origin` 的问题。

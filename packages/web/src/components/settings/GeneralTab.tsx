@@ -1,10 +1,12 @@
 import React from 'react';
+import { Puzzle } from 'lucide-react';
 import type { AppearanceConfig } from '../../types';
 import { SegmentedControl } from '../ui/SegmentedControl';
 
 interface Props {
   config: AppearanceConfig;
   onChangeConfig: (next: AppearanceConfig) => void;
+  onOpenExtensionGuide?: () => void;
 }
 
 const TOGGLE_ROWS = [
@@ -16,7 +18,11 @@ const TOGGLE_ROWS = [
   { key: 'compactCard' as const, label: '超紧凑图标方砖尺寸（50px）' },
 ];
 
-export const GeneralTab: React.FC<Props> = ({ config, onChangeConfig }) => {
+export const GeneralTab: React.FC<Props> = ({
+  config,
+  onChangeConfig,
+  onOpenExtensionGuide,
+}) => {
   return (
     <>
       <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/70 space-y-3.5">
@@ -103,6 +109,31 @@ export const GeneralTab: React.FC<Props> = ({ config, onChangeConfig }) => {
           </label>
         ))}
       </div>
+
+      {onOpenExtensionGuide && (
+        <div className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#C89E42]/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#171512] text-[#F5E1A4] ring-1 ring-[#D4AF37]/60 flex items-center justify-center shrink-0">
+              <Puzzle className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[#1C1917]">
+                ktab 浏览器扩展（Chrome / Edge）
+              </div>
+              <div className="text-[11px] text-[#786852] truncate mt-0.5">
+                本机服务端直下 ZIP（零 GitHub 依赖）与开发者模式图文安装手册
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenExtensionGuide}
+            className="px-3 py-1.5 rounded-xl codex-fast-btn text-xs font-semibold cursor-pointer shrink-0"
+          >
+            下载与安装引导
+          </button>
+        </div>
+      )}
     </>
   );
 };

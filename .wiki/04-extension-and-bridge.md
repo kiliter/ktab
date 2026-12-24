@@ -36,10 +36,10 @@
 
 ```bash
 pnpm --dir /Volumes/Extend/ktab run build:ext
-# 等价于：tsc -p packages/extension/tsconfig.json --noEmit && node packages/extension/scripts/build.mjs
+# 等价于：tsc -p packages/extension/tsconfig.json --noEmit && node packages/extension/scripts/build.mjs && node scripts/pack-extension-zip.mjs
 ```
 
-`packages/extension/dist/` 为可直接加载的完整解包目录（`manifest.json`、`newtab.html`、`popup.html`、`background.js`、`newtab.js`、`popup.js`、`icons/icon-{16,32,48,128}.png`）。
+`packages/extension/dist/` 为完整解包目录，同时由 [`scripts/pack-extension-zip.mjs`](../scripts/pack-extension-zip.mjs)（纯 Node PKZIP 编码器，零宿主机 `zip` 命令依赖）自动生成同源静态包 `/ktab-extension.zip` 打入 Docker 镜像与 OTA 热更新包，供网页端右上角 **「扩展」** 按钮（[`ExtensionGuideModal.tsx`](../packages/web/src/components/ExtensionGuideModal.tsx)）直接从自有服务器毫秒级下载（零 GitHub 依赖）。
 
 ---
 

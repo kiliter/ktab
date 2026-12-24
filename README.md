@@ -183,29 +183,35 @@ docker compose logs -f ktab
 
 ---
 
-## 5. Chrome MV3 扩展安装与使用
+## 5. Chrome / Edge 浏览器扩展一键本服下载与安装
 
-1. **构建或下载扩展包**：
-   - 本地构建：执行 `pnpm build:ext`，产物位于 `packages/extension/dist/`。
-   - 或从 GitHub Releases 下载最新 `ktab-extension-ext-v*.zip` 并解压。
-2. **加载到 Chrome**：
-   - 地址栏访问 `chrome://extensions/`，开启右上角 **开发者模式**。
-   - 点击 **加载已解压的扩展程序**，选择 `packages/extension/dist` 目录。
-3. **首次配置与零二次登录**：
-   - 新建标签页，在初始化浮层输入你的服务端地址（如 `https://tab.yourdomain.com`，本地调试可填 `http://localhost:5178`）。
-   - 在 `ktab` 页面中完成一次登录后，Web 端会自动通过安全的 `postMessage` 桥接将 Token 与分组目录同步到扩展 `chrome.storage.local`；此后点击工具栏 Popup 或页面右键菜单 **「收藏到 ktab」** 均可免登录一键入库，并自动将当前页面 `/_favicon/` 缓存压缩为 WebP 上传。
+扩展包（`ktab-extension.zip`，约 39 KB）已直接内置打包进服务端镜像与 OTA 热更新包中，**100% 走你自己的服务器同源直下，无需访问 GitHub**：
+
+1. **从自有服务器下载并解压**：
+   - 在普通网页打开你部署的 `ktab` 地址，点击右上角顶栏的 **「扩展」** 按钮（或进入 **「设置 → 常规与交互 → 下载与安装引导」**），点击 **「下载扩展 ZIP」**。
+   - 将下载的 `ktab-extension.zip` 解压到一个**长期保留的固定目录**（如 `~/Documents/ktab-extension` 或 `D:\Apps\ktab-extension`，确认目录内直接包含 `manifest.json`）。
+2. **通过开发者模式加载**：
+   - 在弹窗中一键复制 `chrome://extensions/`（或 `edge://extensions/`），粘贴到新标签页地址栏打开，开启右上角 **「开发者模式」**。
+   - 点击左上角 **「加载已解压的扩展程序」**，选择刚才解压的文件夹即可。
+3. **首次连接与零二次登录（后续升级免重装）**：
+   - 按 `⌘T` / `Ctrl+T` 新建标签页，粘贴你的 `ktab` 服务地址并保存；当前登录态、空间分组、壁纸 0ms 防白屏缓存与右上角一键收藏将自动双向同步。
+   - 由于界面与业务全部运行在服务端 Web PWA 中，**后续服务端通过在线热更新升级后新标签页自动生效，无需重复重装扩展**。
 
 ---
 
-## 6. GitHub Actions 自动化部署与发版
+## 6. GitHub Actions 自动化发版与部署
 
-仓库内置两条工作流：
+仓库内置两条工作流（浏览器扩展已随主镜像与 OTA 包内置同源分发，无需单独维护扩展发版流水线）：
 
-### 6.1 前端与 Hook 自动部署（`.github/workflows/deploy-web.yml`）
+### 6.1 多架构 Docker 镜像与 OTA 在线热更新发版（`.github/workflows/release.yml`）
 
-- 触发条件：推送到 `main` 分支（涉及前端、共享包或后端 Hooks/Migrations 变更），或手动 `workflow_dispatch`。
-- **零容器重启优化**：纯前端改动仅通过 `rsync --delete` 增量同步 `packages/web/dist/` 到服务端 `pb_public/`，**不重启 PocketBase 容器**；仅当检测到 `packages/server/pb_hooks/` 或 `packages/server/pb_migrations/` 发生改动（或手动勾选强制重启）时，才会同步服务端脚本并执行 `docker compose restart ktab`。
-- 需在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中配置以下 Secrets：
+- 触发条件：推送 `v*` SemVer 标签（如 `git tag v1.2.10 && git push origin v1.2.10`），或手动 `workflow_dispatch`。
+- 自动执行全仓单测、构建全包（内置 `ktab-extension.zip`）、生成 `ktab-ota-v*.tar.gz` + `.sha256` 发布 GitHub Release，并构建推送 `linux/amd64` + `linux/arm64` 多架构 GHCR 镜像。
+
+### 6.2 可选 SSH 增量部署（`.github/workflows/deploy-web.yml`）
+
+- 触发条件：推送到 `main` 分支，或手动 `workflow_dispatch`（未配置 SSH Secrets 时仅执行全仓单测与构建 CI 校验，自动跳过 SSH 步骤）。
+- **零容器重启优化**：配置以下 Secrets 后，纯前端改动仅通过 `rsync --delete` 增量同步 `packages/web/dist/` 到服务端 `pb_public/`，仅在 `pb_hooks/` 或 `pb_migrations/` 变更时重启容器：
 
 | Secret 名称 | 说明 | 示例 |
 | --- | --- | --- |
@@ -214,11 +220,6 @@ docker compose logs -f ktab
 | `DEPLOY_USER` | SSH 登录用户名 | `root` 或 `deploy` |
 | `DEPLOY_SSH_KEY` | 用于免密登录服务器的 SSH 私钥 | `-----BEGIN OPENSSH PRIVATE KEY-----...` |
 | `DEPLOY_PATH` | 服务器上 PocketBase 部署根目录 | `/opt/ktab` |
-
-### 6.2 Chrome 扩展自动发版（`.github/workflows/release-ext.yml`）
-
-- 触发条件：推送 `ext-v*` 格式标签（例如 `git tag ext-v1.0.0 && git push origin ext-v1.0.0`），或手动 `workflow_dispatch`。
-- 自动构建 `packages/extension`，打包 `ktab-extension-<tag>.zip` 并创建 GitHub Release。
 
 ---
 

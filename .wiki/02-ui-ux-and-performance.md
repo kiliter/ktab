@@ -51,7 +51,7 @@
 - `<header>` 采用全宽三列 Grid 布局：`w-full px-5 pt-4 flex flex-wrap items-center justify-between gap-3 md:grid md:grid-cols-[1fr_auto_1fr]`（严禁回加 `max-w-[1220px] mx-auto` 导致大屏向中间坍缩）：
   - **左列（`md:justify-self-start`）**：`K ktab` 胶囊，左边缘 `20px`（`px-5`）与左上角日历（`left-5`）严格对齐。
   - **中列（`md:justify-self-center`）**：空间分组胶囊导航，支持单击切换、双击行内重命名、激活态 `···` 与右键呼出分组管理菜单（重命名、8 色标、分组专属壁纸上传/重置、左右排序、二次确认安全删除）、末尾 `+` 内联新建分组。
-  - **右列（`md:justify-self-end`）**：云同步状态弹出层（`已同步` / `同步中...` / `离线缓存` / `仅本地`）、`收藏` 快捷抓取、`设置` 系统设置中心、`Kevin`/用户下拉菜单（刷新同步、重置本地数据、切换账号/登录页、退出登录）。
+  - **右列（`md:justify-self-end`）**：云同步状态弹出层（`已同步` / `同步中...` / `离线缓存` / `仅本地`）、`扩展` 本机直下与开发者安装引导按钮（仅普通网页访问 `!isRunningInExtensionHost()` 时展示，扩展新标签页宿主内自动收起，同时在 `GeneralTab.tsx` 保留常驻入口打开 `ExtensionGuideModal.tsx`）、`收藏` 快捷抓取、`设置` 系统设置中心、`Kevin`/用户下拉菜单（刷新同步、重置本地数据、切换账号/登录页、退出登录）。
 
 ### 2.2 左上角节假日日历 `CalendarWidget`（`packages/web/src/components/CalendarWidget.tsx`）
 - 固定定位于 `fixed top-[68px] left-5 z-40`，**默认展开**（`expanded = true`，宽 `228px` 紧凑月历牌），仅通过顶部折叠/展开按钮手动切换（**严禁**点击空白处或按 `Esc` 自动收起）。

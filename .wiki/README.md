@@ -60,11 +60,11 @@ ktab/
 ├── .wiki/                              # 工程知识库（本目录，README + 01~07）
 ├── .github/workflows/
 │   ├── release.yml                     # v* 标签自动构建多架构 GHCR Docker 镜像 + ktab-ota-v*.tar.gz & .sha256 在线更新包
-│   ├── deploy-web.yml                  # Web 构建与 rsync 增量部署（纯前端零重启）
-│   └── release-ext.yml                 # ext-v* 标签自动构建打包扩展 Release
+│   └── deploy-web.yml                  # main 分支 CI 构建测试与可选 SSH rsync 增量部署
 ├── scripts/
 │   ├── sync-brand-icons.mjs            # 扫描品牌图标目录生成 brand-index.json
-│   ├── write-version-json.mjs          # 生成统一版本元数据 version.json
+│   ├── pack-extension-zip.mjs          # 纯 Node PKZIP 归档器（将扩展打入服务端同源静态包 /ktab-extension.zip）
+│   ├── write-version-json.mjs          # 生成统一版本元数据 version.json（支持零 git 二进制解析 .git/HEAD）
 │   └── pack-ota-release.mjs            # 纯 Node POSIX USTAR 打包 ktab-ota-v*.tar.gz + .sha256
 ├── demo/ & demo-v1-snapshot/           # 只读历史 UI 演示定稿（未经指示禁止修改）
 └── packages/
@@ -83,7 +83,7 @@ ktab/
     │       ├── utils/                  # wallpaperTone.ts / qrCodeSvg.ts / browserIo.ts / staticCacheRefresh.ts（静态资源偏斜检测与原子清缓存重载）
     │       ├── hooks/                  # useWorkspacePersistence / useWorkspaceSync / useExtensionBridgeSync / useWorkspaceActions / useStaticAssetUpdatePrompt / useTimeoutRef / useDismissibleLayer
     │       ├── hooks/actions/          # useBookmarkActions / useGroupWallpaperActions / useBackupActions
-    │       ├── components/             # TopDock / BottomDock / HeroClock / PrismSearchBar / CalendarWidget / ShortcutCard / EnvHudPopover / AssetUpdateBanner / DaylightCanvas / LiquidPrismCanvas / GoldParticleCanvas / ContextMenu / ConfirmDialog / SetupWizardPage / AuthPage / SettingsModal / ShortcutModal / QuickCaptureModal / ...
+    │       ├── components/             # TopDock / BottomDock / HeroClock / PrismSearchBar / CalendarWidget / ShortcutCard / EnvHudPopover / AssetUpdateBanner / ExtensionGuideModal / DaylightCanvas / LiquidPrismCanvas / GoldParticleCanvas / ContextMenu / ConfirmDialog / SetupWizardPage / AuthPage / SettingsModal / ShortcutModal / QuickCaptureModal / ...
     │       ├── components/auth/        # AuthCardLayout.tsx（首启向导与登录页共享壳）
     │       ├── components/shortcut/    # ShortcutCatalogGrid.tsx / ShortcutCustomForm.tsx
     │       ├── components/settings/    # GeneralTab / AppearanceTab / SearchTab / AccountTab / BackupTab / UpdateTab
