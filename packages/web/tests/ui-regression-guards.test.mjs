@@ -255,6 +255,13 @@ test("Self-hosted Extension ZIP download & ExtensionGuideModal guard: pinned hea
   assert.ok(files.includes("newtab.html"), "ZIP root must contain newtab.html");
   assert.ok(files.includes("icons/icon-128.png"), "ZIP must preserve nested icons/ directory");
 
+  const popupHtml = fs.readFileSync(path.join(extSrcDir, "popup.html"), "utf8");
+  assert.equal(
+    popupHtml.includes("env-tone-select"),
+    false,
+    "Extension popup.html must NOT render redundant manual env-tone color dropdown"
+  );
+
   // PIT-35 guard: extension host Passkey popup keeps window.opener (no noopener) and zero backdrop-filter
   const popupBridge = readWebFile("auth/passkeyPopupBridge.ts");
   assert.equal(

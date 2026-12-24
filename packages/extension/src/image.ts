@@ -1,5 +1,12 @@
-import { extractHtmlMeta } from '@ktab/shared';
-import { isHttpUrl, toErrorMessage } from './storage.js';
+import {
+  extractHtmlMeta,
+  extractManifestIconCandidates,
+  extractOrigin,
+  isHttpUrl,
+  isPrivateOrIntranetUrl,
+  parseBase64DataUrl,
+  toErrorMessage,
+} from '@ktab/shared';
 
 export interface CapturedFaviconResult {
   ok: boolean;
@@ -11,8 +18,168 @@ export interface CapturedFaviconResult {
 }
 
 const MAX_HTML_SNIPPET_BYTES = 120_000;
+const MAX_MANIFEST_BYTES = 65_536;
+const MAX_DATA_URI_CHARS = 512_000;
+const HIGH_RES_MIN_DIM = 128;
+const DEFAULT_TARGET_MAX_SIZE = 256;
+const DEFAULT_WEBP_QUALITY = 0.92;
+const CHROME_FAVICON_SENTINEL_URL = 'https://ktab-nonexistent-favicon-sentinel.invalid/';
 
-function buildChromeFaviconUrl(pageUrl: string, size = 64): string {
+// Per-size memoized byte signature of Chrome's built-in fallback grey wireframe globe PNG
+const defaultGlobeBytesCache = new Map<number, Promise<Uint8Array | null>>();
+
+export function isDataImageUri(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 20 &&
+    value.length <= MAX_DATA_URI_CHARS &&
+    /^data:image\/[a-z0-9.+-]+[,;]/i.test(value.trim())
+  );
+}
+
+/**
+ * Decodes both base64 (`data:image/png;base64,...` — e.g. Discourse `<canvas>` dynamic favicons on linux.do)
+ * and URL-encoded / UTF-8 (`data:image/svg+xml,<svg...>`) Data URIs into a typed `Blob`.
+ */
+export function dataImageUriToBlob(rawUri: string): Blob | null {
+  const trimmed = rawUri.trim();
+  if (!isDataImageUri(trimmed)) return null;
+
+  const headerMatch = /^data:(image\/[a-z0-9.+-]+)((?:;[^,]*)?),([\s\S]+)$/i.exec(trimmed);
+  if (!headerMatch) return null;
+
+  const declaredMime = headerMatch[1]!.toLowerCase();
+  const params = (headerMatch[2] || '').toLowerCase();
+  const payload = headerMatch[3] || '';
+  if (!payload) return null;
+
+  if (params.includes(';base64')) {
+    const parsed = parseBase64DataUrl(`data:${declaredMime};base64,${payload}`);
+    if (!parsed || parsed.bytes.byteLength < 16) return null;
+    const sniffed = sniffImageMimeFromBytes(parsed.bytes, declaredMime);
+    if (!sniffed) return null;
+    const copy = new Uint8Array(parsed.bytes.byteLength);
+    copy.set(parsed.bytes);
+    return new Blob([copy], { type: sniffed });
+  }
+
+  try {
+    const decodedText = payload.includes('%') ? decodeURIComponent(payload) : payload;
+    const bytes = new TextEncoder().encode(decodedText);
+    if (bytes.byteLength < 16) return null;
+    const sniffed = sniffImageMimeFromBytes(bytes, declaredMime);
+    if (!sniffed) return null;
+    return new Blob([bytes], { type: sniffed });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sniffs magic bytes to normalize misconfigured intranet MIME headers (e.g. Tomcat/Nginx serving `.ico`
+ * as `application/octet-stream` or `text/plain`) while strictly rejecting HTML login/Cloudflare 403 pages.
+ */
+export function sniffImageMimeFromBytes(
+  bytes: Uint8Array,
+  declaredMime = ''
+): string | null {
+  if (!bytes || bytes.byteLength < 16) return null;
+
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return 'image/gif';
+  }
+
+  if (
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x00 &&
+    (bytes[2] === 0x01 || bytes[2] === 0x02) &&
+    bytes[3] === 0x00
+  ) {
+    const count = bytes[4]! | (bytes[5]! << 8);
+    if (count >= 1 && count <= 64) {
+      return 'image/x-icon';
+    }
+  }
+
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70 &&
+    bytes[8] === 0x61 &&
+    bytes[9] === 0x76 &&
+    bytes[10] === 0x69
+  ) {
+    return 'image/avif';
+  }
+
+  const headSlice = bytes.subarray(0, Math.min(bytes.byteLength, 512));
+  const headText = new TextDecoder('utf-8', { fatal: false })
+    .decode(headSlice)
+    .trimStart()
+    .toLowerCase();
+
+  if (
+    headText.startsWith('<!doctype html') ||
+    headText.startsWith('<html') ||
+    headText.startsWith('<head') ||
+    headText.startsWith('<body') ||
+    headText.startsWith('<script')
+  ) {
+    return null;
+  }
+
+  if (headText.includes('<svg')) {
+    return 'image/svg+xml';
+  }
+
+  const cleanMime = declaredMime.split(';')[0]!.trim().toLowerCase();
+  if (cleanMime.startsWith('image/')) {
+    return cleanMime;
+  }
+  return null;
+}
+
+export function areBytesIdentical(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function buildChromeFaviconUrl(pageUrl: string, size = 128): string {
   const url = new URL(chrome.runtime.getURL('/_favicon/'));
   url.searchParams.set('pageUrl', pageUrl);
   url.searchParams.set('size', String(size));
@@ -35,10 +202,44 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 /**
- * Streams up to `maxBytes` of HTML and cancels immediately once `</head>` is reached,
- * avoiding buffering multi-MB intranet HTML responses in the MV3 Service Worker.
+ * Measures the real decoded pixel dimension (`Math.min(width, height)`) of an icon Blob.
+ * Vector SVGs return `1024` (infinite crispness); undecodable specialized `.ico` returns `48`.
  */
-async function readHtmlHeadStream(res: Response, maxBytes = MAX_HTML_SNIPPET_BYTES): Promise<string> {
+async function measureImageBlobMinDim(blob: Blob): Promise<number> {
+  if (blob.type === 'image/svg+xml') {
+    return 1024;
+  }
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const dim = Math.min(bmp.width || 0, bmp.height || 0);
+      bmp.close();
+      if (dim > 0) return dim;
+    } catch {
+      // e.g. multi-entry .ico in OffscreenCanvas environment
+    }
+  }
+  if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
+    const objUrl = URL.createObjectURL(blob);
+    try {
+      const dim = await new Promise<number>((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(Math.min(img.naturalWidth || 32, img.naturalHeight || 32));
+        img.onerror = () => resolve(32);
+        img.src = objUrl;
+      });
+      return dim;
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  }
+  return 48;
+}
+
+async function readHtmlHeadStream(
+  res: Response,
+  maxBytes = MAX_HTML_SNIPPET_BYTES
+): Promise<string> {
   if (!res.body) {
     return (await res.text()).slice(0, maxBytes);
   }
@@ -70,14 +271,13 @@ async function readHtmlHeadStream(res: Response, maxBytes = MAX_HTML_SNIPPET_BYT
 }
 
 /**
- * Compress an image Blob to WebP (<= maxSize px square) using OffscreenCanvas
- * (compatible with MV3 Service Worker & DOM contexts). Skips FileReader Base64 encoding
- * when `encodeDataUrl` is false (e.g. direct multipart file upload from context menu).
+ * Compress a bitmap Blob to crisp Retina WebP (<= maxSize px, default 256px @ 0.92 quality; NEVER upscales smaller bitmaps,
+ * and NEVER rasterizes lossless vector `image/svg+xml`).
  */
 async function compressBlobToWebp(
   inputBlob: Blob,
-  maxSize = 128,
-  quality = 0.86,
+  maxSize = DEFAULT_TARGET_MAX_SIZE,
+  quality = DEFAULT_WEBP_QUALITY,
   encodeDataUrl = true
 ): Promise<{ blob: Blob; dataUrl?: string }> {
   if (!inputBlob || inputBlob.size === 0) {
@@ -86,7 +286,11 @@ async function compressBlobToWebp(
 
   const isSvg = inputBlob.type === 'image/svg+xml';
 
-  if (!isSvg && typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function') {
+  if (
+    !isSvg &&
+    typeof createImageBitmap === 'function' &&
+    typeof OffscreenCanvas === 'function'
+  ) {
     try {
       const bitmap = await createImageBitmap(inputBlob);
       try {
@@ -112,7 +316,7 @@ async function compressBlobToWebp(
         bitmap.close();
       }
     } catch {
-      // Fall through to HTML canvas or raw blob fallback
+      // Fall through to HTML canvas or raw normalized image blob fallback
     }
   }
 
@@ -159,22 +363,93 @@ async function compressBlobToWebp(
   return { blob: inputBlob, dataUrl };
 }
 
-async function fetchImageBlob(url: string, includeCredentials: boolean): Promise<Blob | null> {
+async function fetchRawBytes(
+  url: string,
+  includeCredentials: boolean,
+  timeoutMs = 3500,
+  maxBytes = 2 * 1024 * 1024
+): Promise<{ bytes: Uint8Array; contentType: string } | null> {
   try {
     const res = await fetch(url, {
       credentials: includeCredentials ? 'include' : 'omit',
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
-    const blob = await res.blob();
-    if (!blob || blob.size < 32) return null;
-    if (blob.type && !blob.type.startsWith('image/') && blob.type !== 'application/octet-stream') {
-      return null;
-    }
-    return blob;
+    const buf = await res.arrayBuffer();
+    if (!buf || buf.byteLength < 16 || buf.byteLength > maxBytes) return null;
+    return {
+      bytes: new Uint8Array(buf),
+      contentType: res.headers.get('content-type') || '',
+    };
   } catch {
     return null;
   }
+}
+
+async function fetchImageBlob(
+  url: string,
+  includeCredentials: boolean,
+  timeoutMs = 3500
+): Promise<Blob | null> {
+  const fetched = await fetchRawBytes(url, includeCredentials, timeoutMs);
+  if (!fetched) return null;
+  const mime = sniffImageMimeFromBytes(fetched.bytes, fetched.contentType);
+  if (!mime) return null;
+  const copy = new Uint8Array(fetched.bytes.byteLength);
+  copy.set(fetched.bytes);
+  return new Blob([copy], { type: mime });
+}
+
+function getDefaultChromeGlobeBytes(size: number): Promise<Uint8Array | null> {
+  const cached = defaultGlobeBytesCache.get(size);
+  if (cached) return cached;
+
+  const pending = (async () => {
+    const raw = await fetchRawBytes(
+      buildChromeFaviconUrl(CHROME_FAVICON_SENTINEL_URL, size),
+      false,
+      1500
+    );
+    return raw ? raw.bytes : null;
+  })();
+
+  defaultGlobeBytesCache.set(size, pending);
+  return pending;
+}
+
+async function fetchRealChromeCachedFavicon(
+  pageUrl: string,
+  size: number
+): Promise<Blob | null> {
+  const [sentinel, exact] = await Promise.all([
+    getDefaultChromeGlobeBytes(size),
+    fetchRawBytes(buildChromeFaviconUrl(pageUrl, size), false, 1500),
+  ]);
+
+  if (exact && (!sentinel || !areBytesIdentical(exact.bytes, sentinel))) {
+    const mime = sniffImageMimeFromBytes(exact.bytes, exact.contentType);
+    if (mime) {
+      const copy = new Uint8Array(exact.bytes.byteLength);
+      copy.set(exact.bytes);
+      return new Blob([copy], { type: mime });
+    }
+  }
+
+  const origin = extractOrigin(pageUrl);
+  const originRoot = origin ? `${origin}/` : '';
+  if (originRoot && originRoot !== pageUrl) {
+    const rootRes = await fetchRawBytes(buildChromeFaviconUrl(originRoot, size), false, 1500);
+    if (rootRes && (!sentinel || !areBytesIdentical(rootRes.bytes, sentinel))) {
+      const mime = sniffImageMimeFromBytes(rootRes.bytes, rootRes.contentType);
+      if (mime) {
+        const copy = new Uint8Array(rootRes.bytes.byteLength);
+        copy.set(rootRes.bytes);
+        return new Blob([copy], { type: mime });
+      }
+    }
+  }
+
+  return null;
 }
 
 async function hasHostPermissionForUrl(pageUrl: string): Promise<boolean> {
@@ -187,10 +462,115 @@ async function hasHostPermissionForUrl(pageUrl: string): Promise<boolean> {
 }
 
 /**
- * L2 Favicon capture pipeline (reuses @ktab/shared `extractHtmlMeta`):
- * 1. Optional `<all_urls>` cookie-bearing intranet fetch (streams up to `</head>`).
- * 2. Chrome built-in `/_favicon/?pageUrl=...&size=64` (zero network).
- * 3. Direct `tab.favIconUrl` fallback.
+ * Probes the page's `<head>` (`<link rel="icon" type="image/svg+xml">`, `<link rel="apple-touch-icon">` 180×180,
+ * `<link rel="icon" sizes="192x192|512x512">`) and `<link rel="manifest">` (`icons` 192×192 / 512×512)
+ * using browser cookies to upgrade blurry 16×16 / 32×32 tab favicons to razor-sharp Retina HD icons!
+ */
+async function probeHighResSiteIcons(
+  pageUrl: string,
+  currentBestBlob: Blob | null,
+  currentBestDim: number
+): Promise<{ blob: Blob | null; dim: number; title?: string }> {
+  let bestBlob = currentBestBlob;
+  let bestDim = currentBestDim;
+  let capturedTitle: string | undefined;
+
+  const canFetchHost = await hasHostPermissionForUrl(pageUrl);
+  const origin = extractOrigin(pageUrl);
+  let candidateUrls: string[] = [];
+  let manifestUrl: string | undefined;
+
+  if (canFetchHost) {
+    try {
+      const pageRes = await fetch(pageUrl, {
+        credentials: 'include',
+        signal: AbortSignal.timeout(4000),
+      });
+      if (pageRes.ok) {
+        const ct = pageRes.headers.get('content-type') || '';
+        if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+          const html = await readHtmlHeadStream(pageRes);
+          const finalUrl = pageRes.url || pageUrl;
+          const meta = extractHtmlMeta(html, finalUrl);
+          if (meta.title) capturedTitle = meta.title;
+          candidateUrls = [...meta.iconCandidates];
+          manifestUrl = meta.manifestUrl;
+        }
+      }
+    } catch {
+      // Fall back to direct root high-res paths below
+    }
+
+    // Parse Web App Manifest (`manifest.webmanifest`) for 192×192 / 512×512 / SVG app icons
+    if (manifestUrl) {
+      try {
+        const mfRaw = await fetchRawBytes(manifestUrl, true, 2200, MAX_MANIFEST_BYTES);
+        if (mfRaw) {
+          const mfJson = new TextDecoder('utf-8', { fatal: false }).decode(mfRaw.bytes);
+          const mfCandidates = extractManifestIconCandidates(mfJson, manifestUrl);
+          if (mfCandidates.length > 0) {
+            // Merge high-scoring manifest icons ahead of smaller fallback icons while keeping top SVGs first
+            const merged = new Set<string>();
+            const nextList: string[] = [];
+            for (const u of candidateUrls) {
+              if (/\.svg(?:[?#]|$)/i.test(u) && !merged.has(u)) {
+                merged.add(u);
+                nextList.push(u);
+              }
+            }
+            for (const mc of mfCandidates) {
+              if (!merged.has(mc.url)) {
+                merged.add(mc.url);
+                nextList.push(mc.url);
+              }
+            }
+            for (const u of candidateUrls) {
+              if (!merged.has(u)) {
+                merged.add(u);
+                nextList.push(u);
+              }
+            }
+            candidateUrls = nextList;
+          }
+        }
+      } catch {
+        // ignore manifest fetch errors
+      }
+    }
+  }
+
+  // Even without HTML parse (or on SPA shell), probe standard 180×180 `/apple-touch-icon.png` root asset
+  if (candidateUrls.length === 0 && origin) {
+    candidateUrls = [`${origin}/apple-touch-icon.png`, `${origin}/favicon.svg`];
+  }
+
+  const maxProbes = Math.min(candidateUrls.length, 4);
+  for (let i = 0; i < maxProbes; i++) {
+    const candidateUrl = candidateUrls[i]!;
+    const blob = await fetchImageBlob(candidateUrl, canFetchHost, 2800);
+    if (!blob) continue;
+
+    const dim = await measureImageBlobMinDim(blob);
+    if (dim > bestDim) {
+      bestBlob = blob;
+      bestDim = dim;
+    }
+    if (bestDim >= HIGH_RES_MIN_DIM) {
+      break;
+    }
+  }
+
+  return { blob: bestBlob, dim: bestDim, title: capturedTitle };
+}
+
+/**
+ * Two-speed HD Favicon capture pipeline:
+ * - Fast Preview Mode (`allowHostFetch: false` — used by `handleListOpenTabs` for 16×16 tab rows):
+ *   Resolves live `tab.favIconUrl` (`data:image/...` or `http(s)`) + local Chrome `/_favicon/` cache in <20ms.
+ * - High-Res Save Mode (`allowHostFetch: true` — used by Bookmark Save, Popup, Context Menu & URL Resolve):
+ *   Measures pixel dimensions of `tab.favIconUrl`; whenever `< 128×128` px (such as 16×16 / 32×32 tab favicons
+ *   or Discourse 32×32 `<canvas>` badges), automatically upgrades via `<head>` (`SVG`, `180×180 apple-touch-icon`,
+ *   `192×192 / 512×512 manifest.webmanifest`) and compresses to razor-sharp `<= 256px` Retina WebP (or lossless SVG)!
  */
 export async function captureFaviconL2(
   pageUrl: string,
@@ -202,62 +582,58 @@ export async function captureFaviconL2(
     encodeDataUrl?: boolean;
   } = {}
 ): Promise<CapturedFaviconResult> {
-  const size = options.size ?? 64;
-  const maxSize = options.maxSize ?? 128;
+  const size = options.size ?? 128;
+  const maxSize = options.maxSize ?? DEFAULT_TARGET_MAX_SIZE;
   const encodeDataUrl = options.encodeDataUrl ?? true;
+  const preferHighRes = Boolean(options.allowHostFetch);
 
   if (!isHttpUrl(pageUrl)) {
     return { ok: false, sourceTag: 'L4 首字徽章', error: '仅支持 http/https 页面' };
   }
 
+  const isIntranet = isPrivateOrIntranetUrl(pageUrl);
   let capturedTitle: string | undefined;
-  let capturedBlob: Blob | null = null;
-  let sourceTag: 'L2 扩展缓存' | 'L2 内网抓包' = 'L2 扩展缓存';
+  let bestBlob: Blob | null = null;
+  let bestDim = 0;
+  let sourceTag: 'L2 扩展缓存' | 'L2 内网抓包' = isIntranet ? 'L2 内网抓包' : 'L2 扩展缓存';
 
-  if (options.allowHostFetch && (await hasHostPermissionForUrl(pageUrl))) {
-    try {
-      const pageRes = await fetch(pageUrl, {
-        credentials: 'include',
-        signal: AbortSignal.timeout(5000),
-      });
-      if (pageRes.ok) {
-        const contentType = pageRes.headers.get('content-type') || '';
-        if (contentType.includes('text/html') || contentType.includes('application/xhtml')) {
-          const html = await readHtmlHeadStream(pageRes);
-          const meta = extractHtmlMeta(html, pageRes.url || pageUrl);
-          if (meta.title) capturedTitle = meta.title;
-          if (meta.iconUrl) {
-            const iconBlob = await fetchImageBlob(meta.iconUrl, true);
-            if (iconBlob) {
-              capturedBlob = iconBlob;
-              sourceTag = 'L2 内网抓包';
-            }
-          }
-        }
-      }
-    } catch {
-      // Fall back to Chrome /_favicon/
+  // 1. Live tab favIconUrl baseline (supports Discourse `data:image/png;base64,...` & HTTP intranet favicons)
+  const fb = options.fallbackFavIconUrl?.trim();
+  if (fb) {
+    let fbBlob: Blob | null = null;
+    if (isDataImageUri(fb)) {
+      fbBlob = dataImageUriToBlob(fb);
+    } else if (isHttpUrl(fb)) {
+      const canIncludeCookies = await hasHostPermissionForUrl(fb);
+      fbBlob = await fetchImageBlob(fb, canIncludeCookies, 2500);
+    }
+    if (fbBlob) {
+      bestBlob = fbBlob;
+      bestDim = preferHighRes ? await measureImageBlobMinDim(fbBlob) : HIGH_RES_MIN_DIM;
     }
   }
 
-  if (!capturedBlob) {
-    const chromeFavUrl = buildChromeFaviconUrl(pageUrl, size);
-    const favBlob = await fetchImageBlob(chromeFavUrl, false);
-    if (favBlob) {
-      capturedBlob = favBlob;
+  // 2. High-Res Upgrade (`SVG` / `180×180 apple-touch-icon` / `192×192~512×512 manifest`) whenever saving & icon < 128px!
+  if (preferHighRes && bestDim < HIGH_RES_MIN_DIM) {
+    const upgraded = await probeHighResSiteIcons(pageUrl, bestBlob, bestDim);
+    if (upgraded.title) capturedTitle = upgraded.title;
+    if (upgraded.blob && upgraded.dim > bestDim) {
+      bestBlob = upgraded.blob;
+      bestDim = upgraded.dim;
+      if (isIntranet) sourceTag = 'L2 内网抓包';
+    }
+  }
+
+  // 3. Chrome local `/_favicon/` disk cache (0 network fallback for sleeping tabs / unreachable pages)
+  if (!bestBlob) {
+    const cachedFav = await fetchRealChromeCachedFavicon(pageUrl, size);
+    if (cachedFav) {
+      bestBlob = cachedFav;
       sourceTag = 'L2 扩展缓存';
     }
   }
 
-  if (!capturedBlob && options.fallbackFavIconUrl && isHttpUrl(options.fallbackFavIconUrl)) {
-    const directBlob = await fetchImageBlob(options.fallbackFavIconUrl, false);
-    if (directBlob) {
-      capturedBlob = directBlob;
-      sourceTag = 'L2 扩展缓存';
-    }
-  }
-
-  if (!capturedBlob) {
+  if (!bestBlob) {
     return {
       ok: false,
       title: capturedTitle,
@@ -267,7 +643,12 @@ export async function captureFaviconL2(
   }
 
   try {
-    const compressed = await compressBlobToWebp(capturedBlob, maxSize, 0.86, encodeDataUrl);
+    const compressed = await compressBlobToWebp(
+      bestBlob,
+      maxSize,
+      DEFAULT_WEBP_QUALITY,
+      encodeDataUrl
+    );
     return {
       ok: true,
       blob: compressed.blob,

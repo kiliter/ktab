@@ -14,6 +14,7 @@ import {
   requestOpenTabsFromExtension,
   type ExtensionOpenTab,
 } from '../bridge/extensionBridge';
+import { matchBrandIcon } from '../data/brandIcons';
 import { useTimeoutRef } from '../hooks/useTimeoutRef';
 import { resolveSiteMetaAndIcon } from '../icons/iconResolver';
 import type { BookmarkItem, GroupItem, UserSession } from '../types';
@@ -29,6 +30,34 @@ interface Props {
 }
 
 const CAPTURE_CONCURRENCY = 4;
+
+const OpenTabFavicon: React.FC<{
+  url: string;
+  title: string;
+  favIconUrl?: string;
+}> = React.memo(({ url, title, favIconUrl }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const brand = matchBrandIcon(`${url} ${title}`);
+  const resolvedSrc = !imgFailed ? brand?.src || favIconUrl : undefined;
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [url, favIconUrl]);
+
+  if (resolvedSrc) {
+    return (
+      <img
+        src={resolvedSrc}
+        alt=""
+        onError={() => setImgFailed(true)}
+        className="w-4 h-4 rounded shrink-0 object-contain"
+        draggable={false}
+      />
+    );
+  }
+  return <Globe className="w-4 h-4 text-[#9A835C] shrink-0" />;
+});
+OpenTabFavicon.displayName = 'OpenTabFavicon';
 
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -133,15 +162,17 @@ export const QuickCaptureModal: React.FC<Props> = ({
 
   const resolveSingleBookmark = async (
     rawUrl: string,
-    rawTitle: string
+    rawTitle: string,
+    preCapturedFaviconUrl?: string
   ): Promise<BookmarkItem | null> => {
     const normalizedUrl = normalizeHttpUrl(rawUrl);
     if (!normalizedUrl) return null;
-    // 单一走 4 级图标瀑布流：优先 0ms 命中 L1 官方矢量原版图标，未命中再自动走 L2 扩展 WebP 压缩 / L3 / L4
+    // 单一走 4 级图标瀑布流：优先 0ms 命中 L1 官方矢量原版图标，未命中再自动复用当前标签页已抓到的图标或走 L2 / L3 / L4
     const resolved = await resolveSiteMetaAndIcon(normalizedUrl, {
       currentTitle: rawTitle.trim(),
       serverUrl: userSession?.serverUrl,
       authToken: userSession?.token,
+      preCapturedFaviconUrl,
     });
     return {
       id: generatePbId(),
@@ -177,7 +208,7 @@ export const QuickCaptureModal: React.FC<Props> = ({
         const batchResults = await mapWithConcurrency(
           selectedTabs,
           CAPTURE_CONCURRENCY,
-          (tab) => resolveSingleBookmark(tab.url, tab.title)
+          (tab) => resolveSingleBookmark(tab.url, tab.title, tab.favIconUrl)
         );
         created = batchResults.filter((item): item is BookmarkItem => item !== null);
       }
@@ -367,15 +398,11 @@ export const QuickCaptureModal: React.FC<Props> = ({
                         >
                           {checked && <Check className="w-2.5 h-2.5" />}
                         </span>
-                        {tab.favIconUrl ? (
-                          <img
-                            src={tab.favIconUrl}
-                            alt=""
-                            className="w-4 h-4 rounded shrink-0 object-contain"
-                          />
-                        ) : (
-                          <Globe className="w-4 h-4 text-[#9A835C] shrink-0" />
-                        )}
+                        <OpenTabFavicon
+                          url={tab.url}
+                          title={tab.title}
+                          favIconUrl={tab.favIconUrl}
+                        />
                         <div className="min-w-0 flex-1">
                           <div className="text-[11.5px] font-semibold truncate">{tab.title}</div>
                           <div className="font-mono-tech text-[9.5px] text-[#8C7B63] truncate">

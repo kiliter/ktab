@@ -4,6 +4,7 @@ export interface RuntimeFetchFaviconReq {
   kind: 'EXT_FETCH_FAVICON';
   url: string;
   size?: number;
+  fallbackFavIconUrl?: string;
   allowIntranetFetch?: boolean;
 }
 

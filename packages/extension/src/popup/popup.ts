@@ -31,7 +31,6 @@ const captureFormEl = document.getElementById('capture-form') as HTMLFormElement
 const titleInputEl = document.getElementById('title-input') as HTMLInputElement;
 const groupSelectEl = document.getElementById('group-select') as HTMLSelectElement;
 const envLabelInputEl = document.getElementById('env-label-input') as HTMLInputElement;
-const envToneSelectEl = document.getElementById('env-tone-select') as HTMLSelectElement;
 const submitBtnEl = document.getElementById('submit-btn') as HTMLButtonElement;
 const captureFeedbackEl = document.getElementById('capture-feedback') as HTMLDivElement;
 const serverHostLabelEl = document.getElementById('server-host-label') as HTMLSpanElement;
@@ -165,12 +164,12 @@ async function initPopup(): Promise<void> {
   pageUrlTextEl.textContent = activeTabUrl;
   renderIconPreview(undefined, initialTitle);
 
-  // Decoupled pipelines: local L2 /_favicon/ paints immediately in ~10ms without waiting for remote PB groups
+  // Decoupled pipelines: upgrade 32px tab favicon to HD SVG / 180x180 apple-touch-icon / 256px WebP without blocking PB groups
   void captureFaviconL2(activeTabUrl, {
-    size: 64,
-    maxSize: 128,
+    size: 128,
+    maxSize: 256,
     fallbackFavIconUrl: currentTab?.favIconUrl,
-    allowHostFetch: false,
+    allowHostFetch: true,
   }).then((favResult) => {
     capturedIcon = favResult;
     iconSourceTagEl.textContent = favResult.sourceTag;
@@ -193,6 +192,15 @@ async function initPopup(): Promise<void> {
   });
 }
 
+function inferEnvTone(label: string): ProjectEnvTone {
+  const normalized = label.trim().toLowerCase();
+  if (/测试|体验|test|qa|uat/.test(normalized)) return 'emerald';
+  if (/灰度|预发|预演|stage|staging|gray/.test(normalized)) return 'violet';
+  if (/内网|局域|本地|开发|lan|local|dev/.test(normalized)) return 'cyan';
+  if (/备份|归档|旧版|legacy|bak/.test(normalized)) return 'slate';
+  return 'amber';
+}
+
 captureFormEl.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!activeAuth || !isHttpUrl(activeTabUrl)) return;
@@ -200,7 +208,6 @@ captureFormEl.addEventListener('submit', async (event) => {
   const title = titleInputEl.value.trim();
   const groupId = groupSelectEl.value;
   const envLabel = envLabelInputEl.value.trim();
-  const envTone = envToneSelectEl.value as ProjectEnvTone;
 
   if (!title) {
     setFeedback(captureFeedbackEl, '请输入书签标题', 'error');
@@ -220,7 +227,7 @@ captureFormEl.addEventListener('submit', async (event) => {
       iconBlob: capturedIcon.blob,
       iconDataUrl: capturedIcon.dataUrl,
       sourceTag: capturedIcon.sourceTag,
-      environment: envLabel ? { label: envLabel, tone: envTone } : undefined,
+      environment: envLabel ? { label: envLabel, tone: inferEnvTone(envLabel) } : undefined,
     });
     if (groupId && isValidPbId(groupId)) {
       await saveLastGroupId(groupId);

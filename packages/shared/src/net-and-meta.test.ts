@@ -6,7 +6,7 @@ import {
   bytesToBase64Url,
   parseBase64DataUrl,
 } from './encoding.js';
-import { extractHtmlMeta } from './html-meta.js';
+import { extractHtmlMeta, extractManifestIconCandidates } from './html-meta.js';
 import {
   isPrivateOrIntranetUrl,
   parseHttpUrl,
@@ -159,5 +159,39 @@ describe('HTML head metadata & favicon extractor', () => {
     const meta2 = extractHtmlMeta(ogOnly, 'https://docs.example.com/');
     expect(meta2.title).toBe('Only OG');
     expect(meta2.iconUrl).toBe('https://docs.example.com/favicon.ico');
+    // Root /apple-touch-icon.png is automatically probed ahead of low-res /favicon.ico in iconCandidates
+    expect(meta2.iconCandidates[0]).toBe('https://docs.example.com/apple-touch-icon.png');
+  });
+
+  it('prioritizes 512x512 / 180x180 HD icons & Web App Manifest icons over blurry 16x16 / 32x32 favicons and monochrome mask-icons', () => {
+    const discourseHtml = `
+      <html>
+        <head>
+          <title>LINUX DO - 新的理想型社区</title>
+          <link rel="icon" type="image/png" href="/uploads/default/optimized/1X/small_32x32.png" />
+          <link rel="mask-icon" href="/safari-pinned-tab.svg" color="#000000" />
+          <link rel="apple-touch-icon" type="image/png" href="/uploads/default/optimized/3X/hd_180x180.png" />
+          <link rel="manifest" href="/manifest.webmanifest" />
+        </head>
+      </html>
+    `;
+    const meta = extractHtmlMeta(discourseHtml, 'https://linux.do/t/topic/123');
+    expect(meta.manifestUrl).toBe('https://linux.do/manifest.webmanifest');
+    // 180x180 apple-touch-icon beats monochrome mask-icon SVG and 32x32 PNG!
+    expect(meta.iconUrl).toBe('https://linux.do/uploads/default/optimized/3X/hd_180x180.png');
+
+    const manifestIcons = extractManifestIconCandidates(
+      JSON.stringify({
+        icons: [
+          { src: '/icons/icon-48.png', sizes: '48x48', type: 'image/png' },
+          { src: '/icons/mono.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'monochrome' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+        ],
+      }),
+      'https://linux.do/manifest.webmanifest'
+    );
+    expect(manifestIcons[0]?.url).toBe('https://linux.do/icons/icon-512.png');
+    expect(manifestIcons[1]?.url).toBe('https://linux.do/icons/icon-192.png');
   });
 });

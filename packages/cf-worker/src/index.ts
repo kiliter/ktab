@@ -8,6 +8,7 @@
 import {
   bytesToBase64,
   extractHtmlMeta,
+  extractManifestIconCandidates,
   resolveRelativeHttpUrl,
   validateSafePublicUrl,
   type ParsedHttpUrl,
@@ -219,11 +220,53 @@ export default {
         !ct || ct.includes('text/html') || ct.includes('application/xhtml')
           ? await readBoundedHtmlHead(res, MAX_HTML_BYTES)
           : '';
-      const { title, iconUrl } = extractHtmlMeta(html, finalUrl);
+      const meta = extractHtmlMeta(html, finalUrl);
+      const { title } = meta;
+      let candidateUrls = meta.iconCandidates.length > 0 ? [...meta.iconCandidates] : [meta.iconUrl];
+
+      if (meta.manifestUrl && !/\.svg(?:[?#]|$)/i.test(candidateUrls[0] || '')) {
+        const mfCheck = validateSafePublicUrl(meta.manifestUrl);
+        if (mfCheck.ok) {
+          try {
+            const { response: mfRes, finalUrl: mfFinal } = await safeFetchWithRedirects(
+              mfCheck.parsed,
+              { Accept: 'application/manifest+json,application/json,*/*' },
+              3_500
+            );
+            if (mfRes.ok) {
+              const mfText = await readBoundedHtmlHead(mfRes, 65_536);
+              const mfIcons = extractManifestIconCandidates(mfText, mfFinal);
+              if (mfIcons.length > 0) {
+                const seen = new Set<string>();
+                const merged: string[] = [];
+                for (const item of mfIcons) {
+                  if (!seen.has(item.url)) {
+                    seen.add(item.url);
+                    merged.push(item.url);
+                  }
+                }
+                for (const u of candidateUrls) {
+                  if (u && !seen.has(u)) {
+                    seen.add(u);
+                    merged.push(u);
+                  }
+                }
+                candidateUrls = merged;
+              }
+            } else {
+              await mfRes.body?.cancel().catch(() => {});
+            }
+          } catch {
+            // ignore manifest fetch errors
+          }
+        }
+      }
 
       let iconDataUrl = '';
-      const iconCheck = validateSafePublicUrl(iconUrl);
-      if (iconCheck.ok) {
+      let chosenIconUrl = meta.iconUrl;
+      for (const candidateUrl of candidateUrls.slice(0, 3)) {
+        const iconCheck = validateSafePublicUrl(candidateUrl);
+        if (!iconCheck.ok) continue;
         try {
           const { response: iconRes } = await safeFetchWithRedirects(
             iconCheck.parsed,
@@ -231,24 +274,50 @@ export default {
             4_000
           );
           if (iconRes.ok) {
+            const rawCt = iconRes.headers.get('content-type') || '';
+            const mime = rawCt.split(';')[0]!.trim().toLowerCase();
+            if (mime === 'text/html' || mime === 'application/xhtml+xml') {
+              await iconRes.body?.cancel().catch(() => {});
+              continue;
+            }
             const bytes = await readBoundedBytes(iconRes, MAX_ICON_BYTES);
             if (bytes) {
-              const rawCt = iconRes.headers.get('content-type') || '';
-              const mime = rawCt.split(';')[0]!.trim().toLowerCase();
-              const safeMime = mime.startsWith('image/') ? mime : 'image/x-icon';
+              const headText = new TextDecoder('utf-8', { fatal: false })
+                .decode(bytes.subarray(0, Math.min(bytes.byteLength, 256)))
+                .trimStart()
+                .toLowerCase();
+              if (
+                headText.startsWith('<!doctype html') ||
+                headText.startsWith('<html') ||
+                headText.startsWith('<head') ||
+                headText.startsWith('<body')
+              ) {
+                continue;
+              }
+              const safeMime = mime.startsWith('image/')
+                ? mime
+                : headText.includes('<svg') || /\.svg(?:[?#]|$)/i.test(candidateUrl)
+                ? 'image/svg+xml'
+                : /\.png(?:[?#]|$)/i.test(candidateUrl)
+                ? 'image/png'
+                : /\.webp(?:[?#]|$)/i.test(candidateUrl)
+                ? 'image/webp'
+                : 'image/x-icon';
               iconDataUrl = `data:${safeMime};base64,${bytesToBase64(bytes)}`;
+              chosenIconUrl = candidateUrl;
+              break;
             }
           } else {
             await iconRes.body?.cancel().catch(() => {});
           }
         } catch {
-          // 图标抓取失败或重定向命中内网地址时安全跳过，不影响返回标题
+          // 图标抓取失败或重定向命中内网地址时安全跳过并尝试下一候选
         }
       }
 
       return jsonResponse({
         title,
-        iconUrl,
+        iconUrl: chosenIconUrl,
         iconDataUrl,
         finalUrl: finalUrl.href,
         source: 'cf-worker',

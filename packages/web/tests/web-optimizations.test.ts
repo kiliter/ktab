@@ -260,3 +260,50 @@ test('passkeyPopupBridge enforces strict hex nonce, leaks zero credentials in UR
     false
   );
 });
+
+test('Extension L2 favicon helpers decode Discourse data:image URIs, sniff intranet .ico magic bytes, reject HTML WAF pages, and filter sentinel globe bytes', async () => {
+  const {
+    areBytesIdentical,
+    dataImageUriToBlob,
+    isDataImageUri,
+    sniffImageMimeFromBytes,
+  } = await import('../../extension/src/image.ts');
+
+  // 1. Discourse dynamic <canvas> data:image/png;base64,... URI decoding
+  const fakePngBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x20,
+  ]);
+  const b64 = Buffer.from(fakePngBytes).toString('base64');
+  const pngDataUri = `data:image/png;base64,${b64}`;
+  assert.equal(isDataImageUri(pngDataUri), true);
+  const pngBlob = dataImageUriToBlob(pngDataUri);
+  assert.ok(pngBlob);
+  assert.equal(pngBlob.type, 'image/png');
+
+  // 2. Non-base64 inline URL-encoded SVG data:image/svg+xml,... decoding
+  const svgDataUri =
+    'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Ccircle%20cx%3D%2232%22%20cy%3D%2232%22%20r%3D%2230%22%2F%3E%3C%2Fsvg%3E';
+  const svgBlob = dataImageUriToBlob(svgDataUri);
+  assert.ok(svgBlob);
+  assert.equal(svgBlob.type, 'image/svg+xml');
+
+  // 3. Intranet Tomcat/Nginx serving .ico with application/octet-stream is normalized to image/x-icon
+  const icoBytes = new Uint8Array([
+    0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x20, 0x20,
+    0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x68, 0x04,
+  ]);
+  assert.equal(sniffImageMimeFromBytes(icoBytes, 'application/octet-stream'), 'image/x-icon');
+
+  // 4. Cloudflare 403 / intranet SSO login HTML redirect masquerading as image is strictly rejected
+  const htmlChallenge = new TextEncoder().encode('<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>');
+  assert.equal(sniffImageMimeFromBytes(htmlChallenge, 'image/png'), null);
+
+  // 5. Chrome /_favicon/ sentinel default grey globe byte comparison
+  const sentinelGlobe = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+  const sameGlobe = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+  const realIcon = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 99]);
+  assert.equal(areBytesIdentical(sentinelGlobe, sameGlobe), true);
+  assert.equal(areBytesIdentical(sentinelGlobe, realIcon), false);
+});
