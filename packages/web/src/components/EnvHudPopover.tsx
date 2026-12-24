@@ -11,6 +11,7 @@ export interface PopoverCoords {
   bottom?: number;
   width: number;
   tetherOffsetX: number;
+  tetherLength?: number;
   placement: 'bottom' | 'top';
   maxListHeight: number;
 }
@@ -20,6 +21,7 @@ interface Props {
   envs: ProjectEnvItem[];
   coords: PopoverCoords;
   isDarkWp: boolean;
+  vividHover?: boolean;
   launchedEnvId: string | null;
   copiedKey: string | null;
   onKeepOpen: () => void;
@@ -40,6 +42,7 @@ export const EnvHudPopover: React.FC<Props> = React.memo(
     envs,
     coords,
     isDarkWp,
+    vividHover = true,
     launchedEnvId,
     copiedKey,
     onKeepOpen,
@@ -87,17 +90,36 @@ export const EnvHudPopover: React.FC<Props> = React.memo(
         const rect = rectRef.current;
         if (!el || !rect) return;
 
+        if (el.dataset.tracking !== 'true') {
+          el.dataset.tracking = 'true';
+        }
+
         const x = Math.max(0, Math.min(rect.width, pointerPosRef.current.clientX - rect.left));
         const y = Math.max(0, Math.min(rect.height, pointerPosRef.current.clientY - rect.top));
         el.style.setProperty('--mx', `${x}px`);
         el.style.setProperty('--my', `${y}px`);
+
+        const px = rect.width > 0 ? x / rect.width : 0.5;
+        const py = rect.height > 0 ? y / rect.height : 0.5;
+        const tiltMax = vividHover ? 8.5 : 5;
+        const liftY = vividHover ? -5 : -2.5;
+        const scaleVal = vividHover ? 1.024 : 1.012;
+        const rotY = (px - 0.5) * tiltMax * 2;
+        const rotX = (0.5 - py) * tiltMax * 2;
+        el.style.transform = `perspective(720px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(${liftY}px) scale(${scaleVal})`;
       });
     };
 
     const handleSurfaceLeave = () => {
       cancelPendingRaf();
       rectRef.current = null;
+      if (surfaceRef.current) {
+        delete surfaceRef.current.dataset.tracking;
+        surfaceRef.current.style.transform = '';
+      }
     };
+
+    const tetherLen = Math.max(14, coords.tetherLength ?? 16);
 
     return createPortal(
       <div
@@ -121,46 +143,58 @@ export const EnvHudPopover: React.FC<Props> = React.memo(
         data-dark-wp={isDarkWp ? 'true' : 'false'}
         className="env-hud-dock fixed z-[105] select-none"
       >
-        {/* Invisible hover bridge between card & HUD dock */}
+        {/* Dynamic invisible hover bridge spanning the exact tether gap between Card/Dock & HUD */}
         <div
-          className={`absolute left-0 right-0 h-5 ${
-            coords.placement === 'top' ? '-bottom-5' : '-top-5'
-          }`}
+          style={
+            coords.placement === 'top'
+              ? { height: tetherLen + 10, bottom: -(tetherLen + 6) }
+              : { height: tetherLen + 10, top: -(tetherLen + 6) }
+          }
+          className="absolute left-0 right-0"
         />
 
-        {/* Champagne-Bronze Precision Needle Tether connecting Card <-> Launch Dock */}
+        {/* Dual-Terminal 18K Champagne-Gold Precision Laser Tether with Flowing Specular Pulse */}
         <div
           aria-hidden="true"
           style={{
             left: coords.tetherOffsetX,
-            transformOrigin: coords.placement === 'top' ? 'top' : 'bottom',
+            height: tetherLen,
+            ...(coords.placement === 'top' ? { bottom: -tetherLen } : { top: -tetherLen }),
+            transformOrigin: coords.placement === 'top' ? 'bottom' : 'top',
           }}
-          className={`env-tether-beam pointer-events-none absolute -translate-x-1/2 flex items-center ${
-            coords.placement === 'top'
-              ? 'flex-col-reverse -bottom-[14px]'
-              : 'flex-col -top-[14px]'
+          className={`env-tether-beam pointer-events-none absolute z-20 -translate-x-1/2 flex items-center justify-between ${
+            coords.placement === 'top' ? 'flex-col-reverse' : 'flex-col'
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#BFA576] shadow-[0_0_6px_rgba(184,154,98,0.65)]" />
-          <span
-            className={`w-[1px] h-[11px] ${
-              coords.placement === 'top'
-                ? 'bg-gradient-to-t from-[#BFA576] to-[#BFA576]/20'
-                : 'bg-gradient-to-b from-[#BFA576] to-[#BFA576]/20'
-            }`}
-          />
+          {/* Anchor Jewel resting flush on the Card / Dock Tile edge */}
+          <span className="w-2 h-2 rounded-full bg-[#D4AF37] ring-2 ring-[#E8CC82]/50 shadow-[0_0_8px_rgba(212,175,55,0.85)] shrink-0" />
+          {/* Champagne-Gold Hairline Shaft + Flowing 24K Light Pulse */}
+          <span className="relative w-[1.5px] flex-1 bg-gradient-to-b from-[#C6A25B] via-[#E8CD89] to-[#C6A25B] overflow-hidden">
+            <span
+              className={
+                coords.placement === 'top'
+                  ? 'env-tether-pulse-up'
+                  : 'env-tether-pulse-down'
+              }
+            />
+          </span>
+          {/* Micro-Diamond Collar flush on the EnvHudPopover perimeter */}
+          <span className="w-1.5 h-1.5 rotate-45 bg-[#DFC27D] border border-[#B38E46] shrink-0 -my-[2px]" />
         </div>
 
-        {/* Inner Tiltable Snow-Ivory Stationery & Champagne-Gold Surface */}
+        {/* Inner Tiltable Snow-Ivory Stationery & 4-Edge Flowing Hot-Stamped Gold Surface */}
         <div
           ref={surfaceRef}
           onMouseEnter={handleSurfaceEnter}
           onMouseMove={handleSurfaceMove}
           onMouseLeave={handleSurfaceLeave}
-          className="env-hud-surface rounded-2xl p-2.5 overflow-hidden"
+          className="env-hud-surface rounded-2xl p-2.5"
         >
-          {/* Four-Corner Architectural Straight 1px Gold L-Brackets (┌ ┐ └ ┘) */}
-          <div aria-hidden="true" className="hud-corners" />
+          {/* Inner rounded clip layer for lattice & foil sweep so outer ::after flowing gold rim stays 100% unclipped */}
+          <div aria-hidden="true" className="env-hud-clip">
+            <div className="hud-corners" />
+            <div className="tile-hover-sheen" />
+          </div>
 
           {/* Compact Antique Champagne-Bronze Telemetry Header */}
           <div className="relative z-10 px-2 pb-1.5 mb-2">

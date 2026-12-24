@@ -8,11 +8,12 @@ interface Props {
 }
 
 const TOGGLE_ROWS = [
+  { key: 'showBottomDock' as const, label: '显示底部悬浮晶透香槟金 Dock 栏' },
   { key: 'showClock' as const, label: '显示中央科技感日光时钟' },
   { key: 'showSeconds' as const, label: '时钟显示实时秒数与进度光条' },
   { key: 'showCalendar' as const, label: '显示左上角简版节假日日历组件' },
   { key: 'showGridOverlay' as const, label: '显示精密点阵装饰层' },
-  { key: 'compactCard' as const, label: '超紧凑磁贴高度（88px）' },
+  { key: 'compactCard' as const, label: '超紧凑图标方砖尺寸（50px）' },
 ];
 
 export const GeneralTab: React.FC<Props> = ({ config, onChangeConfig }) => {
@@ -77,9 +78,10 @@ export const GeneralTab: React.FC<Props> = ({ config, onChangeConfig }) => {
             mono
             onChange={(gridColumns) => onChangeConfig({ ...config, gridColumns })}
             options={[
-              { value: 8 as const, label: '8 列' },
               { value: 10 as const, label: '10 列' },
               { value: 12 as const, label: '12 列' },
+              { value: 14 as const, label: '14 列' },
+              { value: 16 as const, label: '16 列' },
             ]}
           />
         </div>

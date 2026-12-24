@@ -4,6 +4,7 @@ import type {
   CustomSearchEngine,
   GroupItem,
   LocalOutboxItem,
+  OutboxCollection,
   SecuritySettings,
   UserSession,
   WallpaperGalleryItem,
@@ -32,6 +33,13 @@ export interface LocalWorkspaceSnapshot {
   security: SecuritySettings;
   activeGroupId: string;
   settingsUpdatedAtMs?: number;
+}
+
+export interface DirtyStoreFlags {
+  groups?: boolean;
+  bookmarks?: boolean;
+  wallpapers?: boolean;
+  settings?: boolean;
 }
 
 interface SettingsDoc {
@@ -115,27 +123,26 @@ function trimForFastSnapshot(snapshot: LocalWorkspaceSnapshot): LocalWorkspaceSn
 
   return {
     ...snapshot,
-    groups: snapshot.groups.map((g) => ({
-      ...g,
-      wallpaperUrl: safeStr(g.wallpaperUrl),
-    })),
-    bookmarks: snapshot.bookmarks.map((b) => ({
-      ...b,
-      iconValue:
-        b.iconType === 'uploaded' && b.iconValue.length > MAX_INLINE_LEN
-          ? b.title.slice(0, 2)
-          : b.iconValue,
-      iconType:
-        b.iconType === 'uploaded' && b.iconValue.length > MAX_INLINE_LEN
-          ? 'letter'
-          : b.iconType,
-    })),
+    groups: snapshot.groups.map((g) => {
+      const nextUrl = safeStr(g.wallpaperUrl);
+      return nextUrl === g.wallpaperUrl ? g : { ...g, wallpaperUrl: nextUrl };
+    }),
+    bookmarks: snapshot.bookmarks.map((b) => {
+      if (b.iconType === 'uploaded' && b.iconValue.length > MAX_INLINE_LEN) {
+        return {
+          ...b,
+          iconValue: b.title.slice(0, 2),
+          iconType: 'letter',
+        };
+      }
+      return b;
+    }),
     wallpapers: snapshot.wallpapers
       .filter((w) => !w.url.startsWith('blob:'))
-      .map((w) => ({
-        ...w,
-        url: safeStr(w.url) ?? '/wallpapers/sunset-clouds.jpg',
-      })),
+      .map((w) => {
+        const nextUrl = safeStr(w.url) ?? '/wallpapers/sunset-clouds.jpg';
+        return nextUrl === w.url ? w : { ...w, url: nextUrl };
+      }),
     appearance: {
       ...snapshot.appearance,
       customWallpaperUrl:
@@ -169,17 +176,6 @@ export function writeFastSnapshot(snapshot: LocalWorkspaceSnapshot): void {
   }
 }
 
-async function replaceStoreItems<T>(storeName: string, items: T[]): Promise<void> {
-  const db = await openDb();
-  const tx = db.transaction(storeName, 'readwrite');
-  const store = tx.objectStore(storeName);
-  store.clear();
-  for (const item of items) {
-    store.put(item);
-  }
-  await txDone(tx);
-}
-
 async function readAllFromStore<T>(storeName: string): Promise<T[]> {
   const db = await openDb();
   const tx = db.transaction(storeName, 'readonly');
@@ -188,48 +184,74 @@ async function readAllFromStore<T>(storeName: string): Promise<T[]> {
 }
 
 /**
- * Persists full Local-First state (including full WebP wallpaper & icon DataURLs) into IndexedDB
- * and updates the 0ms fast-paint snapshot.
+ * Persists Local-First state into IndexedDB with differential store writes:
+ * only object stores marked dirty (or all stores when `dirty` is omitted) are rewritten,
+ * avoiding multi-MB wallpaper/bookmark store rewrites on lightweight tab switches.
  */
-export async function saveWorkspaceToDb(snapshot: LocalWorkspaceSnapshot): Promise<void> {
+export async function saveWorkspaceToDb(
+  snapshot: LocalWorkspaceSnapshot,
+  dirty?: DirtyStoreFlags
+): Promise<void> {
   writeFastSnapshot(snapshot);
+
+  const writeGroups = dirty ? Boolean(dirty.groups) : true;
+  const writeBookmarks = dirty ? Boolean(dirty.bookmarks) : true;
+  const writeWallpapers = dirty ? Boolean(dirty.wallpapers) : true;
+  const writeSettings = dirty ? Boolean(dirty.settings) : true;
+
+  const targetStores: string[] = [];
+  if (writeGroups) targetStores.push(STORES.groups);
+  if (writeBookmarks) targetStores.push(STORES.bookmarks);
+  if (writeWallpapers) targetStores.push(STORES.wallpapers);
+  if (writeSettings) targetStores.push(STORES.settings);
+  if (targetStores.length === 0) return;
 
   try {
     const db = await openDb();
     const now = Date.now();
-    const tx = db.transaction(
-      [STORES.groups, STORES.bookmarks, STORES.wallpapers, STORES.settings],
-      'readwrite'
-    );
+    const tx = db.transaction(targetStores, 'readwrite');
 
-    const groupStore = tx.objectStore(STORES.groups);
-    groupStore.clear();
-    snapshot.groups.forEach((g, idx) => {
-      groupStore.put({ ...g, sortOrder: g.sortOrder ?? (idx + 1) * 1000 });
-    });
+    if (writeGroups) {
+      const groupStore = tx.objectStore(STORES.groups);
+      groupStore.clear();
+      snapshot.groups.forEach((g, idx) => {
+        groupStore.put(
+          g.sortOrder !== undefined ? g : { ...g, sortOrder: (idx + 1) * 1000 }
+        );
+      });
+    }
 
-    const bmStore = tx.objectStore(STORES.bookmarks);
-    bmStore.clear();
-    snapshot.bookmarks.forEach((b, idx) => {
-      bmStore.put({ ...b, sortOrder: b.sortOrder ?? (idx + 1) * 1000 });
-    });
+    if (writeBookmarks) {
+      const bmStore = tx.objectStore(STORES.bookmarks);
+      bmStore.clear();
+      snapshot.bookmarks.forEach((b, idx) => {
+        bmStore.put(
+          b.sortOrder !== undefined ? b : { ...b, sortOrder: (idx + 1) * 1000 }
+        );
+      });
+    }
 
-    const wpStore = tx.objectStore(STORES.wallpapers);
-    wpStore.clear();
-    snapshot.wallpapers.forEach((w) => {
-      wpStore.put(w);
-    });
+    if (writeWallpapers) {
+      const wpStore = tx.objectStore(STORES.wallpapers);
+      wpStore.clear();
+      for (const w of snapshot.wallpapers) {
+        wpStore.put(w);
+      }
+    }
 
-    const settingsStore = tx.objectStore(STORES.settings);
-    const entries: SettingsDoc[] = [
-      { key: 'appearance', value: snapshot.appearance, updatedAtMs: snapshot.settingsUpdatedAtMs ?? now },
-      { key: 'engines', value: snapshot.engines, updatedAtMs: snapshot.settingsUpdatedAtMs ?? now },
-      { key: 'userSession', value: snapshot.userSession, updatedAtMs: now },
-      { key: 'security', value: snapshot.security, updatedAtMs: now },
-      { key: 'activeGroupId', value: snapshot.activeGroupId, updatedAtMs: now },
-    ];
-    for (const doc of entries) {
-      settingsStore.put(doc);
+    if (writeSettings) {
+      const settingsStore = tx.objectStore(STORES.settings);
+      const settingsTs = snapshot.settingsUpdatedAtMs ?? now;
+      const entries: SettingsDoc[] = [
+        { key: 'appearance', value: snapshot.appearance, updatedAtMs: settingsTs },
+        { key: 'engines', value: snapshot.engines, updatedAtMs: settingsTs },
+        { key: 'userSession', value: snapshot.userSession, updatedAtMs: now },
+        { key: 'security', value: snapshot.security, updatedAtMs: now },
+        { key: 'activeGroupId', value: snapshot.activeGroupId, updatedAtMs: now },
+      ];
+      for (const doc of entries) {
+        settingsStore.put(doc);
+      }
     }
 
     await txDone(tx);
@@ -243,11 +265,18 @@ export async function saveWorkspaceToDb(snapshot: LocalWorkspaceSnapshot): Promi
  */
 export async function hydrateWorkspaceFromDb(): Promise<Partial<LocalWorkspaceSnapshot> | null> {
   try {
+    const db = await openDb();
+    const tx = db.transaction(
+      [STORES.groups, STORES.bookmarks, STORES.wallpapers, STORES.settings],
+      'readonly'
+    );
     const [groups, bookmarks, wallpapers, settingsDocs] = await Promise.all([
-      readAllFromStore<GroupItem>(STORES.groups),
-      readAllFromStore<BookmarkItem>(STORES.bookmarks),
-      readAllFromStore<WallpaperGalleryItem>(STORES.wallpapers),
-      readAllFromStore<SettingsDoc>(STORES.settings),
+      reqToPromise(tx.objectStore(STORES.groups).getAll() as IDBRequest<GroupItem[]>),
+      reqToPromise(tx.objectStore(STORES.bookmarks).getAll() as IDBRequest<BookmarkItem[]>),
+      reqToPromise(
+        tx.objectStore(STORES.wallpapers).getAll() as IDBRequest<WallpaperGalleryItem[]>
+      ),
+      reqToPromise(tx.objectStore(STORES.settings).getAll() as IDBRequest<SettingsDoc[]>),
     ]);
 
     if (
@@ -264,9 +293,7 @@ export async function hydrateWorkspaceFromDb(): Promise<Partial<LocalWorkspaceSn
       settingsMap.set(doc.key, doc);
     }
 
-    const sortedGroups = [...groups].sort(
-      (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
-    );
+    const sortedGroups = [...groups].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
     const sortedBookmarks = [...bookmarks].sort(
       (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
     );
@@ -297,7 +324,9 @@ export async function getMeta<T>(key: string): Promise<T | null> {
   try {
     const db = await openDb();
     const tx = db.transaction(STORES.meta, 'readonly');
-    const res = await reqToPromise(tx.objectStore(STORES.meta).get(key) as IDBRequest<MetaDoc | undefined>);
+    const res = await reqToPromise(
+      tx.objectStore(STORES.meta).get(key) as IDBRequest<MetaDoc | undefined>
+    );
     return res ? (res.value as T) : null;
   } catch {
     return null;
@@ -315,8 +344,10 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
   }
 }
 
-export async function enqueueOutbox(item: Omit<LocalOutboxItem, 'id' | 'retries'>): Promise<LocalOutboxItem> {
-  const full: LocalOutboxItem = {
+export async function enqueueOutbox<C extends OutboxCollection>(
+  item: Omit<LocalOutboxItem<C>, 'id' | 'retries'>
+): Promise<LocalOutboxItem<C>> {
+  const full: LocalOutboxItem<C> = {
     ...item,
     // Coalesce pending mutations for the same collection + recordId so rapid edits send once
     id: `${item.collection}:${item.recordId}`,
@@ -360,14 +391,20 @@ export async function removeOutboxItems(ids: string[]): Promise<void> {
 export async function clearAllLocalData(): Promise<void> {
   try {
     localStorage.removeItem(FAST_SNAPSHOT_KEY);
-    await Promise.all([
-      replaceStoreItems(STORES.groups, []),
-      replaceStoreItems(STORES.bookmarks, []),
-      replaceStoreItems(STORES.wallpapers, []),
-      replaceStoreItems(STORES.settings, []),
-      replaceStoreItems(STORES.outbox, []),
-      replaceStoreItems(STORES.meta, []),
-    ]);
+    const db = await openDb();
+    const allStoreNames = [
+      STORES.groups,
+      STORES.bookmarks,
+      STORES.wallpapers,
+      STORES.settings,
+      STORES.outbox,
+      STORES.meta,
+    ];
+    const tx = db.transaction(allStoreNames, 'readwrite');
+    for (const name of allStoreNames) {
+      tx.objectStore(name).clear();
+    }
+    await txDone(tx);
   } catch {
     // ignore
   }

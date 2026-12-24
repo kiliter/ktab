@@ -1,63 +1,12 @@
 // ktab SQLite -> WebDAV 备份与下载管理（仅系统管理员 role === "admin" 可访问）
 "use strict";
 
-const B64_ALPHABET =
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-function utf8ToBytes(str) {
-  const bytes = [];
-  for (let i = 0; i < str.length; i++) {
-    let code = str.charCodeAt(i);
-    if (code < 0x80) {
-      bytes.push(code);
-    } else if (code < 0x800) {
-      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-      const next = str.charCodeAt(++i);
-      const cp = 0x10000 + (((code & 0x3ff) << 10) | (next & 0x3ff));
-      bytes.push(
-        0xf0 | (cp >> 18),
-        0x80 | ((cp >> 12) & 0x3f),
-        0x80 | ((cp >> 6) & 0x3f),
-        0x80 | (cp & 0x3f)
-      );
-    } else {
-      bytes.push(
-        0xe0 | (code >> 12),
-        0x80 | ((code >> 6) & 0x3f),
-        0x80 | (code & 0x3f)
-      );
-    }
-  }
-  return bytes;
+function resolveLib(ctx) {
+  return (ctx && ctx.lib) || require(__hooks + "/ktab_lib.js");
 }
 
-function base64Encode(str) {
-  const bytes = utf8ToBytes(String(str || ""));
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i];
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    const triple = (a << 16) | (b << 8) | c;
-    out += B64_ALPHABET[(triple >> 18) & 63];
-    out += B64_ALPHABET[(triple >> 12) & 63];
-    out += i + 1 < bytes.length ? B64_ALPHABET[(triple >> 6) & 63] : "=";
-    out += i + 2 < bytes.length ? B64_ALPHABET[triple & 63] : "=";
-  }
-  return out;
-}
-
-function requireAdmin(e) {
-  if (!e.auth) {
-    e.json(401, { message: "请先登录账号" });
-    return false;
-  }
-  if (String(e.auth.getString("role") || "").toLowerCase() !== "admin") {
-    e.json(403, { message: "仅系统管理员可管理 SQLite WebDAV 备份" });
-    return false;
-  }
-  return true;
+function requireAdmin(e, ctx) {
+  return resolveLib(ctx).requireAdmin(e, "仅系统管理员可管理 SQLite WebDAV 备份");
 }
 
 function getOrCreateConfigRecord(app, RecordCtor) {
@@ -168,16 +117,19 @@ function formatBackupTimestamp(date) {
 }
 
 function getFileSizeBytes(os, filePath) {
+  // 1. Linux / Alpine GNU stat
   try {
     const out = toString(os.cmd("stat", "-c", "%s", filePath).output()).trim();
     const n = Number(out);
     if (Number.isFinite(n) && n >= 0) return n;
   } catch (_) {
-    // fallback to readFile below
+    // try BSD/macOS stat below
   }
+  // 2. macOS / BSD stat（绝不回退 os.readFile 把整个 data.db 读进 Goja 内存！）
   try {
-    const raw = os.readFile(filePath);
-    if (raw && typeof raw.length === "number") return raw.length;
+    const out = toString(os.cmd("stat", "-f", "%z", filePath).output()).trim();
+    const n = Number(out);
+    if (Number.isFinite(n) && n >= 0) return n;
   } catch (_) {
     // ignore
   }
@@ -231,15 +183,17 @@ function serializeConfig(rec, app, os) {
 }
 
 function runCurlHttpCode(os, args) {
-  const cmd = os.cmd("curl", ...args);
+  const cmd = os.cmd("curl", "--globoff", ...args);
   const out = toString(cmd.output()).trim();
   const code = Number(out.slice(-3));
   return Number.isFinite(code) ? code : 0;
 }
 
-function buildAuthArgs(username, password) {
+function buildAuthArgs(username, password, ctx) {
   if (!username && !password) return [];
-  const token = base64Encode(String(username || "") + ":" + String(password || ""));
+  const token = resolveLib(ctx).base64EncodeUtf8(
+    String(username || "") + ":" + String(password || "")
+  );
   return ["-H", "Authorization: Basic " + token];
 }
 
@@ -300,7 +254,7 @@ function pruneOldLocalBackups(app, os, keepCount) {
   }
 }
 
-function executeWebdavBackup(app, os, rec, goCtx) {
+function executeWebdavBackup(app, os, rec, goCtx, ctx) {
   const rawBaseUrl = normalizeWebdavUrl(rec.getString("url"));
   if (!rawBaseUrl) {
     throw new Error("请先配置并保存有效的 WebDAV 服务地址");
@@ -328,7 +282,7 @@ function executeWebdavBackup(app, os, rec, goCtx) {
     throw new Error("本地 SQLite 备份文件读取失败：" + localPath);
   }
 
-  const authArgs = buildAuthArgs(username, password);
+  const authArgs = buildAuthArgs(username, password, ctx);
   ensureRemoteDirs(os, encodedBaseUrl, remoteDir, authArgs);
 
   const remoteBase = buildRemoteBaseUrl(encodedBaseUrl, remoteDir);
@@ -403,7 +357,7 @@ function executeWebdavBackup(app, os, rec, goCtx) {
  * GET /api/ktab/admin/webdav/config
  */
 function handleGetWebdavConfig(e, ctx) {
-  if (!requireAdmin(e)) return;
+  if (!requireAdmin(e, ctx)) return;
   const { app, os, RecordCtor } = ctx;
   const rec = getOrCreateConfigRecord(app, RecordCtor);
   return e.json(200, serializeConfig(rec, app, os));
@@ -413,7 +367,7 @@ function handleGetWebdavConfig(e, ctx) {
  * POST /api/ktab/admin/webdav/config
  */
 function handleSaveWebdavConfig(e, ctx) {
-  if (!requireAdmin(e)) return;
+  if (!requireAdmin(e, ctx)) return;
   const { app, os, RecordCtor } = ctx;
   const body = (e.requestInfo && e.requestInfo().body) || {};
   const rec = getOrCreateConfigRecord(app, RecordCtor);
@@ -457,7 +411,7 @@ function handleSaveWebdavConfig(e, ctx) {
  * POST /api/ktab/admin/webdav/test
  */
 function handleTestWebdav(e, ctx) {
-  if (!requireAdmin(e)) return;
+  if (!requireAdmin(e, ctx)) return;
   const { app, os, RecordCtor } = ctx;
   const body = (e.requestInfo && e.requestInfo().body) || {};
   const rec = getOrCreateConfigRecord(app, RecordCtor);
@@ -482,7 +436,7 @@ function handleTestWebdav(e, ctx) {
     typeof body.password === "string" && body.password.length > 0
       ? body.password
       : rec.getString("password");
-  const authArgs = buildAuthArgs(username, password);
+  const authArgs = buildAuthArgs(username, password, ctx);
 
   let httpCode = 0;
   try {
@@ -556,12 +510,12 @@ function handleTestWebdav(e, ctx) {
  * POST /api/ktab/admin/webdav/backup
  */
 function handleRunWebdavBackup(e, ctx) {
-  if (!requireAdmin(e)) return;
+  if (!requireAdmin(e, ctx)) return;
   const { app, os, RecordCtor } = ctx;
   const rec = getOrCreateConfigRecord(app, RecordCtor);
 
   try {
-    const result = executeWebdavBackup(app, os, rec, resolveGoContext(e, app));
+    const result = executeWebdavBackup(app, os, rec, resolveGoContext(e, app), ctx);
     return e.json(result.ok ? 200 : 502, result);
   } catch (err) {
     return e.json(400, {
@@ -576,7 +530,7 @@ function handleRunWebdavBackup(e, ctx) {
  * 即时生成原子 SQLite 备份 ZIP 并流式返回下载
  */
 function handleDownloadSqliteBackup(e, ctx) {
-  if (!requireAdmin(e)) return;
+  if (!requireAdmin(e, ctx)) return;
   const { app, os, RecordCtor } = ctx;
   const rec = getOrCreateConfigRecord(app, RecordCtor);
   const keepLocalCount = rec ? Math.max(1, Number(rec.getInt("keep_local_count") || 5)) : 5;
@@ -619,7 +573,7 @@ function runScheduledWebdavBackup(ctx) {
     const dueMs = intervalHours * 3600 * 1000;
     if (Date.now() - lastMs < dueMs) return;
 
-    executeWebdavBackup(app, os, rec, resolveGoContext(null, app));
+    executeWebdavBackup(app, os, rec, resolveGoContext(null, app), ctx);
   } catch (_) {
     // Never crash PocketBase cron loop
   }

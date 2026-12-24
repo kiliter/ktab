@@ -1,0 +1,30 @@
+# Git & IDE
+.git
+.github
+.vscode
+.idea
+.DS_Store
+
+# Monorepo local caches & dependencies
+node_modules
+.pnpm-store
+packages/*/node_modules
+packages/*/dist
+packages/server/pb_data
+packages/server/pb_public
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+packages/server/.env
+packages/server/.env.*
+!packages/server/.env.example
+
+# Historical read-only snapshots & docs (not needed in image build)
+demo
+demo-v1-snapshot
+.wiki
+*.tar.gz
+*.tar.gz.sha256
+*.zip

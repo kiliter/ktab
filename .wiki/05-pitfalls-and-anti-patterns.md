@@ -225,3 +225,58 @@
      - [SettingsModal.tsx](../packages/web/src/components/SettingsModal.tsx) 补齐 `if (!open) return null;`、[CalendarWidget.tsx](../packages/web/src/components/CalendarWidget.tsx) 包裹 `React.memo`、[DaylightCanvas.tsx](../packages/web/src/components/DaylightCanvas.tsx) 仅对当前激活壁纸施加 `blurFilter`，消除点击与状态更新时的无谓重渲染与离屏开销；
   3. 全站保持 **0 个 `backdrop-filter: blur()`**（含 [App.tsx](../packages/web/src/App.tsx) 添加节点按钮也已清零）与 **0 个 `<main>` 滚动遮罩**，由 [ui-regression-guards.test.mjs](../packages/web/tests/ui-regression-guards.test.mjs) 自动守卫。
 - **禁止写法**：严禁给图标库/工作台图标重新加装常驻或内嵌 SVG 动画（`data-ktab-anim` / `.live-icon*`）；严禁将 `GoldParticleCanvas` 降为 1x 逻辑像素导致 Retina 屏模糊；严禁在 `SettingsModal` 等大型弹窗省略 `if (!open) return null`；严禁在大弹窗/磁贴恢复 `backdrop-filter: blur(...)` 或 `<main>` 的 `mask-image`。
+
+#### PIT-27：粒子画布每帧创建 `CanvasGradient`/字符串与时钟进度条 `width` 过渡引发隐形 GC 与主线程重排
+- **症状**：在完全不牺牲 2x Retina 粒子特效的前提下剖析火焰图可见：① 晃动鼠标时 [GoldParticleCanvas.tsx](../packages/web/src/components/GoldParticleCanvas.tsx) 每帧调用 `ctx.createRadialGradient(...)`、200+ 次 `.replace('ALPHA', alpha.toFixed(3))` 临时字符串拼接、逐粒子 `ctx.save()/restore()` + 8 次 `Math.cos/sin` 以及全屏 `2880×1800` `clearRect`，产生高频短期对象 GC；② 空闲静置时 [HeroClock.tsx](../packages/web/src/components/HeroClock.tsx) 秒数进度条每秒对 `style={{ width: ... }}` 执行 `700ms` CSS `transition-all`，占用了空闲态约 70% 的主线程 Layout + Paint。
+- **根因**：Canvas 2D 中 `createRadialGradient` 与字符串颜色解析属于高开销原生对象分配；CSS `width` 属于几何布局属性，无法交由 GPU 合成器线程独立插值。
+- **正确解法**：
+  1. [GoldParticleCanvas.tsx](../packages/web/src/components/GoldParticleCanvas.tsx) 保持 2x Retina DPR 与全部视觉特效不变，将光标星晕预烘焙至离屏 2x Sprite Canvas（每帧单次 `drawImage`）、改用静态 `GOLD_SOLID` RGB 常量 + `ctx.globalAlpha`（0 字符串分配）、定长预分配对象池（`trailPool`/`sparkPool`/`ripplePool` Swap-and-Pop 回收，运行时 0 对象分配）、无三角函数内联 `drawFourPointStarFast`/`drawDiamondFast`、上一帧包围盒脏矩形 `clearRect`，以及空闲态 30fps `dt` 归一化物理降频 + 鼠标移动/点击/切组 0ms 瞬时唤醒 120fps；
+  2. [HeroClock.tsx](../packages/web/src/components/HeroClock.tsx) 秒数条改为 `origin-left` + `transform: scaleX(...)` + `transition-transform`，并在 `visibilitychange` 后台隐藏时暂停 `setInterval`；
+  3. [index.css](../packages/web/src/index.css) `.hud-corners` 悬停动画由 `inset` + 8 层 `background-size` 改为纯 GPU `opacity` + `transform: scale(1.036)`，[ShortcutCard.tsx](../packages/web/src/components/ShortcutCard.tsx) 在 `rAF` 跟手 3D 倾斜期间通过 `data-tracking="true"` 暂停 `260ms` `transform` transition 消除跟手迟滞感。
+- **禁止写法**：严禁在 60/120fps `requestAnimationFrame` 循环内每帧调用 `createRadialGradient` 或拼接高频临时 RGBA 字符串；严禁对每秒跳动的进度条使用 `width` CSS 过渡动画。
+
+#### PIT-28：`SortableContext` 内联 `items` 数组 + 未记忆化动作回调击穿全网格 `React.memo`，以及切换分组全量重写 IndexedDB
+- **症状**：① 任意打开设置弹窗、出现 Toast 或同步状态变化时，即使书签数据未变，工作台全部 `ShortcutCard` 仍整批重渲染；② 仅点击顶栏切换 `activeGroupId` 时，500ms 后 IndexedDB 事务对 `groups`、`bookmarks` 以及包含数 MB WebP 原图的 `wallpapers` 表全部执行 `store.clear()` + 全量重写。
+- **根因**：① `<SortableContext items={visibleBookmarks.map((b) => b.id)}>` 每次渲染生成新数组引用导致 `@dnd-kit` Context 广播刷新，同时 `useWorkspaceActions` 每次返回新闭包函数引用并向 `ShortcutCard` 传入未使用的 `index` 属性，三重击穿 `React.memo`；② [localDb.ts](../packages/web/src/db/localDb.ts) 的 `saveWorkspaceToDb()` 未区分脏表，无条件清空重写全部 4 张业务 ObjectStore。
+- **正确解法**：① 在 [App.tsx](../packages/web/src/App.tsx) 中用 `useMemo` 稳定 `visibleBookmarkIds`，移除 `ShortcutCard` 死属性 `index`，并在 `src/hooks/actions/*` 中通过 `latestSnapshotRef` + `useCallback` 稳定所有 CRUD 回调引用；② 在 [useWorkspacePersistence.ts](../packages/web/src/hooks/useWorkspacePersistence.ts) 与 [localDb.ts](../packages/web/src/db/localDb.ts) 中引入 `DirtyStoreFlags` 引用对比，仅打开并写入实际发生变更的 ObjectStore。
+- **禁止写法**：严禁向 `<SortableContext items={...}>` 直接传未 `useMemo` 的 `.map()` 新数组；严禁在仅变更 `activeGroupId` 或外观设置时清空重写 IndexedDB `bookmarks` / `wallpapers` 大表。
+
+#### PIT-29：离线品牌库 `matchBrandIcon` 短缩写子串碰撞与泛化分类词抢占导致 URL 图标张冠李戴
+- **症状**：输入 `https://chatgpt.com` 因包含子串 `"ha"` 被误匹配为 `Home Assistant`；输入 `https://www.baidu.com` 因包含 `"ai"` 被误匹配为 `ChatGPT`；输入 `https://www.npmjs.com` 被排列在前的 `Nginx Proxy Manager`（关键词 `"npm"`）抢先命中；任意内网 `:8080` 地址因包含 `"80"` 被误判为 `CasaOS`；标题含 `"Claude AI"` 因 `ChatGPT` 排在 AI 分类首位且含泛化词 `"ai"` 被误判为 `ChatGPT`。
+- **根因**：旧版 `matchBrandIcon` 直接按数组顺序对所有 `keywords` 执行无边界 `lower.includes(kw)`，未区分官方域名精确命中、短缩写词边界、端口号边界以及仅用于搜索分类的泛化词（`"ai"`、`"proxy"`、`"panel"`、`"nas"`）。
+- **正确解法**：在 [brandIcons.ts](../packages/web/src/data/brandIcons.ts) 建立模块级 `BRAND_ICON_BY_SLUG`、`BRAND_SEARCH_HAYSTACK` 与 `BRAND_DEFAULT_HOSTS` 预索引：`matchBrandIcon` 先做官方 `defaultUrl` 域名/子域名精确匹配，再过滤泛化分类停用词（仍保留在 `searchBrandIcons` 搜索中），对 `<=3` 字符缩写强制校验完整词边界 Token，对纯数字关键词仅匹配非 `80/443/8080/3000` 的专属服务端口，并按「`slug` / 域名片段 / 专属端口 / 首关键词权重 + 多信号叠加奖励」全局打分选优（由 [web-optimizations.test.ts](../packages/web/tests/web-optimizations.test.ts) 单测守卫）。
+- **禁止写法**：严禁在 URL 自动图标匹配器中对短英文缩写（如 `ha`、`ai`、`tr`、`jd`）或端口号做无词边界的 `.includes()` 子串匹配。
+
+#### PIT-30：大尺寸 `rounded-2xl` 容器复用小磁贴 `.hud-corners` `scale(1.036)` 导致四角金线被 `overflow-hidden` 削角，以及去掉 `backdrop-filter` 后误删 `EnvHudPopover` 3D 悬停效果
+- **症状**：① 在 `266px` 宽、`rounded-2xl`（`16px` 圆角）且带 `overflow-hidden` 的 [EnvHudPopover.tsx](../packages/web/src/components/EnvHudPopover.tsx) 上，悬停时四角 `┌ ┐ └ ┘` 金线外扩 `4.8px`（距边仅 `1.2px < 16 - 16/√2 ≈ 4.69px`），正好越过圆角弧线被裁掉尖角；② 此前为规避 `backdrop-filter` 复合透视光栅化退化曾移除了 `EnvHudPopover` 的 3D 倾斜与对角扫光，导致浮层失去与节点一致的灵动质感。
+- **正确解法**：在全站 0 `backdrop-filter` 基础上，为 `.env-hud-surface` 恢复 `rAF` 驱动的 `perspective(720px) rotateX/Y(...) translateY(...) scale(...)` + `[data-tracking="true"]`（跟手期零 CSS `transform` 过渡延迟）+ `.tile-hover-sheen` 对角金箔扫光 + 游标径向聚光底色，并将大尺寸面板（`.env-hud-surface` / `.ktab-bottom-dock`）的 `.hud-corners` 设为 `inset: 7px`、悬停 `scale(1.015)`（`7 - 2 = 5px > 4.69px`），四角金线锐利完整永不削角。
+- **禁止写法**：严禁在宽度 `>= 240px` 且带 `border-radius: 16px+` 和 `overflow-hidden` 的面板上直接套用 `inset: 6px` + `scale(1.036+)` 导致四角压印越过圆角边界被裁切。
+
+#### PIT-31：自定义 Hook 返回未 `useMemo` 的对象字面量进入 `useEffect` 依赖数组导致特效死循环重复触发
+- **症状**：将节点右键「固定到底部 Dock 栏」后，最后一个加入 Dock 的图标会每隔 `640ms` 无限循环播放入栏弹跳、金色光环与粒子星爆（一直闪烁不停）。
+- **根因**：① [useTimeoutRef.ts](../packages/web/src/hooks/useTimeoutRef.ts) 原本直接 `return { schedule, clear, timerRef }`（每次组件重渲染都产生新对象引用），当 [BottomDock.tsx](../packages/web/src/components/BottomDock.tsx) 的入栏 `useEffect` 将 `arriveTimer` 放入依赖数组并在内部调用 `setArrivingId(...)` 时，状态更新触发重渲染 → `arriveTimer` 引用变化 → `useEffect` 再次触发形成死循环；② 同时未记录已消费的 `pinnedSignal.seq`，当 `items` 因云同步刷新引用时也会重放入栏动效。
+- **正确解法**：① 在 [useTimeoutRef.ts](../packages/web/src/hooks/useTimeoutRef.ts) 中使用 `useMemo(() => ({ schedule, clear, timerRef }), [schedule, clear])` 保证返回句柄在组件全生命周期内引用恒定（同步稳定全仓所有调用方的 `useCallback`/`useEffect`）；② 在 [BottomDock.tsx](../packages/web/src/components/BottomDock.tsx) 中用 `lastHandledSeqRef` 记录已处理的 `pinnedSignal.seq`（`pinnedSignal.seq <= lastHandledSeqRef.current` 直接跳过），确保每次入栏特效严格只播放 1 次。
+- **禁止写法**：严禁在会被放入 `useEffect` / `useCallback` 依赖数组的自定义 Hook 中直接返回未经 `useMemo` 包裹的新对象或数组字面量；严禁对一次性信号对象（`{ id, seq }`）省略 `seq` 去重守卫。
+
+#### PIT-32：带 `padding` 与圆角边框的胶囊容器将 `onClick` 绑在内部零内边距子元素上导致边缘点击盲区
+- **症状**：点击顶栏 [TopDock.tsx](../packages/web/src/components/TopDock.tsx) 空间分组胶囊的四周内边距或圆角边框区域时无法触发切换分组（只能点中正中间文字才生效），且双击改名时容易误触发浏览器蓝色/褐色文本选中高亮。
+- **根因**：圆角背景与 `px-3.5 py-1.5` 内边距写在外层 `<div>` 上，而 `onClick` / `onDoubleClick` 却只绑在内层无 `padding` 的文字 `<button>` 上，造成外圈 `padding` 全部沦为点击盲区，同时缺少 `select-none`。
+- **正确解法**：在 [TopDock.tsx](../packages/web/src/components/TopDock.tsx) 中将 `role="tab"`、`onClick`、`onDoubleClick`、`onKeyDown`、`cursor-pointer select-none` 直接绑定到携带完整 `padding` 和边框的最外层胶囊容器上，仅对内部嵌套的独立动作按钮（如 `···` 菜单按钮）执行 `e.stopPropagation()`。
+- **禁止写法**：严禁将胶囊/按钮的视觉边框和 `padding` 放在外层无事件 `<div>`、却把 `onClick` 绑在内层窄文本节点上。
+
+#### PIT-33：PocketBase Goja `$os.writeFile`/`mkdirAll` 漏传 `FileMode` 权限位、302 跳转透传 `Authorization` 头触发对象存储 400，以及热更后旧进程假阳性健康探针与静态缓存滞留
+- **症状**：① 在 PocketBase Goja Hook 中调用 `os.writeFile(path, data)` 或 `os.mkdirAll(dir)` 省略末尾权限参数时，底层 Go `os.WriteFile`/`os.MkdirAll` 会因权限位异常报错或创建 `0000` 不可读写文件；② 携带 `Authorization: Bearer <GITHUB_TOKEN>` 下载 GitHub Release 资产时，若直接 `curl -L` 跟随 `302` 跳转至 `objects.githubusercontent.com`（已带 S3/Blob 预签名查询串），会因双重认证头触发 `HTTP 400 Only one auth mechanism allowed` 并泄漏 Token；③ 在线热更新接口返回 HTTP 200 后延迟 `0.8s` 向旧 PocketBase 发送 `SIGTERM`，若前端立即轮询 `/api/health` 会在旧进程尚未退出前误判为“新版本已启动”并提前刷新，同时其它已打开标签页或 Service Worker 旧缓存会继续驻留旧 JS 分包。
+- **根因**：① Goja `$os` 直接映射 Go 标准库签名 `(name, data, perm)` 与 `(path, perm)`；② `curl -L` 默认或跨主机显式 `-H Authorization` 不会按域名剥离敏感头；③ `/api/health` 不携带进程代际标识，且 PWA `CacheStorage` 对 `/assets/*` 采用 Cache-First、旧 `sw.js` 曾把安装期 `/index.html` 存于 `STATIC_CACHE` 而把运行期更新写入 `RUNTIME_CACHE`。
+- **正确解法**：
+  1. 在 [ktab_update.js](../packages/server/pb_hooks/ktab_update.js) 中所有 `os.writeFile(..., 0o644)` 与 `os.mkdirAll(..., 0o755)` 显式传入合法 `FileMode`，并在 [pbHarness.mjs](../packages/server/tests/pbHarness.mjs) 强制断言 `perm > 0`；
+  2. 下载与探测统一走不带 `-L` 的逐跳手动重定向 `curlFetchSafe()`：每跳调用 `lib.validateSafeUrl()`（校验 `.ok && .parsed`）阻断 SSRF，且**仅当目标主机为 `api.github.com` 或 `github.com` 时才附带 `Authorization` 头**；异步重启使用 `os.cmd("sh", "-c", "sleep 0.8; kill -TERM <pid>").start()` 避免阻塞当前 HTTP 响应流关闭；
+  3. [entrypoint.sh](../packages/server/entrypoint.sh) 每次拉起子进程注入唯一 `KTAB_BOOT_ID`，[UpdateTab.tsx](../packages/web/src/components/settings/UpdateTab.tsx) 严格等待 `next.bootId !== previousBootId` 后再调用 [staticCacheRefresh.ts](../packages/web/src/utils/staticCacheRefresh.ts) 的 `purgeStaticCachesAndReload()` 清空 `CacheStorage`、更新 [sw.js](../packages/web/public/sw.js)（对 `/version.json` 严格 `no-store` 绕过缓存，且统一更新 `STATIC_CACHE` 中的 `/index.html`）并通过 `BroadcastChannel` 唤醒其余已打开标签页弹出 [AssetUpdateBanner.tsx](../packages/web/src/components/AssetUpdateBanner.tsx) 一键刷新胶囊（同时对账真实 `entryScript` 入口 JS 分包哈希、写入 `sessionStorage` 单次刷新防循环门闩，并拦截 `vite:preloadError` 杜绝懒加载分包 404 白屏与重复弹窗循环）。
+- **禁止写法**：严禁在 Goja 中调用无 `perm` 参数的 `os.writeFile`/`os.mkdirAll`；严禁携带 `GITHUB_TOKEN` 直接 `curl -L` 跨域跳转下载；严禁在异步热重启期间仅凭无 `bootId` 的 `/api/health` 200 响应判定进程轮换完成。
+
+#### PIT-34：本地 `127.0.0.1:8090` 触发 WebAuthn `This is an invalid domain.` 与 `KTAB_RP_ORIGINS` 漏配 `http://localhost:8090` 报 403
+- **现象 / 症状**：① 通过 `http://127.0.0.1:8090`（或扩展快捷按钮、局域网纯 IP）打开页面点击「使用通行密钥器登录」时，浏览器直接抛出英文 `SecurityError: This is an invalid domain.`；② 改用 `http://localhost:8090` 打开服务端托管页后，浏览器成功唤起在 `http://localhost:5178` 绑定的同一把 Passkey（共享 `rpId = "localhost"`），但提交服务端时因 `.env` 中写的是 `http://localhost:5178,http://127.0.0.1:8090` 漏写了 `http://localhost:8090`，触发 `403 未授权的 WebAuthn Origin：http://localhost:8090`。
+- **根本原因**：① W3C WebAuthn 规范永久禁止任何 IPv4/IPv6 数字 IP 字面量（含 `127.0.0.1`、`[::1]`、`192.168.x.x`）作为 Registrable Domain / `rpId`，本机非 HTTPS 调试仅特许 `localhost`；② 早期 `.env` 与扩展快捷预设误填入 `http://127.0.0.1:8090` 而漏掉 `http://localhost:8090`，且 `resolveRpId()` 在设置了非空线上 `KTAB_RP_ID` 时未对已列于 `KTAB_RP_ORIGINS` 白名单内的本机 `localhost` 请求动态签发 `rpId = "localhost"`。
+- **正确解法**：
+  1. 将 [`.env.example`](../packages/server/.env.example) 与本地 `.env` 的 `KTAB_RP_ID` / `KTAB_RP_ORIGINS` **默认设为空（零配置自动适配模式）**，在 [ktab_passkey.js](../packages/server/pb_hooks/ktab_passkey.js) 中优先按 `Origin` / `X-Forwarded-Host` 动态签发 `rpId` 并将精确 `Origin` 锁入 HMAC `challengeToken.o`（免改配置同时兼容本机 `localhost:5178/8090` 与多个 Lucky 反代 HTTPS 域名，且防跨端口盗用 Challenge）；显式配置白名单时亦自动兼容多源与本机双端口；
+  2. 新建 [passkeyDomain.ts](../packages/web/src/auth/passkeyDomain.ts) 接入 [passkeyClient.ts](../packages/web/src/auth/passkeyClient.ts)，在纯 IP 访问或 `rpId` 域名不匹配时给出精准中文引导（如引导改用 `http://localhost:8090` 或检查 `KTAB_RP_ID`），并将 [newtab.html](../packages/extension/public/newtab.html) 快捷入口与 `.env` / `.env.example` 统一对齐为 `http://localhost:8090`。
+- **绝对禁止**：严禁在 WebAuthn 配置（`KTAB_RP_ID` / `KTAB_RP_ORIGINS`）或前端本地快捷入口中将 `127.0.0.1` 当作支持 Passkey 的访问域名；严禁直接把浏览器原生英文 `This is an invalid domain.` 裸露给终端用户。

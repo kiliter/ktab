@@ -260,7 +260,7 @@ export const BRAND_ICONS: BrandIconDef[] = [
     src: '/brand-icons/nginx-proxy-manager.svg',
     defaultUrl: 'http://192.168.1.10:81',
     accent: '#F15B2A',
-    keywords: ['npm', 'nginx-proxy-manager', '反代', 'ssl'],
+    keywords: ['nginx-proxy-manager', 'npm', '81', '反代', 'ssl'],
   },
   {
     slug: 'paperless-ngx',
@@ -1090,6 +1090,43 @@ export const BRAND_ICONS: BrandIconDef[] = [
   },
 ];
 
+// 模块级 O(1) 哈希索引与预归一化检索文本缓存，消除每次渲染/按键的 116 项线性遍历与重复 toLowerCase()
+const BRAND_ICON_BY_SLUG = new Map<string, BrandIconDef>();
+const BRAND_SEARCH_HAYSTACK = new Map<string, string>();
+const BRAND_DEFAULT_HOSTS = new Map<string, BrandIconDef>();
+
+function extractSimpleHostAndPort(raw: string): { host: string; port: string } {
+  const m = /https?:\/\/([^/?#\s]+)/i.exec(raw);
+  if (!m) return { host: '', port: '' };
+  let auth = m[1]!.toLowerCase();
+  const atIdx = auth.lastIndexOf('@');
+  if (atIdx !== -1) auth = auth.slice(atIdx + 1);
+  if (auth.startsWith('[')) {
+    const close = auth.indexOf(']');
+    if (close === -1) return { host: auth, port: '' };
+    const port = auth.slice(close + 1).replace(/^:/, '');
+    return { host: auth.slice(1, close), port };
+  }
+  const colonIdx = auth.indexOf(':');
+  if (colonIdx === -1) return { host: auth.replace(/^www\./, ''), port: '' };
+  return {
+    host: auth.slice(0, colonIdx).replace(/^www\./, ''),
+    port: auth.slice(colonIdx + 1),
+  };
+}
+
+for (const item of BRAND_ICONS) {
+  BRAND_ICON_BY_SLUG.set(item.slug, item);
+  BRAND_SEARCH_HAYSTACK.set(
+    item.slug,
+    `${item.name}\n${item.slug}\n${item.defaultUrl}\n${item.keywords.join('\n')}`.toLowerCase()
+  );
+  const { host } = extractSimpleHostAndPort(item.defaultUrl);
+  if (host && host !== 'localhost' && !/^\d+\./.test(host) && !BRAND_DEFAULT_HOSTS.has(host)) {
+    BRAND_DEFAULT_HOSTS.set(host, item);
+  }
+}
+
 export function searchBrandIcons(
   query: string,
   category: 'all' | BrandIconCategory = 'all'
@@ -1098,25 +1135,167 @@ export function searchBrandIcons(
   return BRAND_ICONS.filter((item) => {
     if (category !== 'all' && item.category !== category) return false;
     if (!q) return true;
-    return (
-      item.name.toLowerCase().includes(q) ||
-      item.slug.toLowerCase().includes(q) ||
-      item.defaultUrl.toLowerCase().includes(q) ||
-      item.keywords.some((kw) => kw.toLowerCase().includes(q))
-    );
+    return BRAND_SEARCH_HAYSTACK.get(item.slug)?.includes(q) ?? false;
   });
 }
 
+const CJK_CHAR_RE = /[\u4e00-\u9fa5]/;
+
+// 仅用于应用库搜索分类、不应在 URL 自动识别时强行指派单一品牌的泛化词
+const GENERIC_AUTO_MATCH_STOPWORDS = new Set([
+  'ai',
+  'nas',
+  'proxy',
+  'panel',
+  'vpn',
+  'dns',
+  'ssl',
+  'git',
+  'bt',
+  'pt',
+  'llm',
+  'rag',
+  'agent',
+  'photo',
+  'webdav',
+  '反代',
+  '代理',
+  '面板',
+  '网盘',
+  '私有云',
+  '下载',
+  '监控',
+  '购物',
+  '浏览器',
+  '影音',
+  '媒体库',
+  '相册',
+  '照片',
+  '笔记',
+  '代码',
+  '开源',
+  '容器',
+  '镜像',
+  '大模型',
+]);
+
 export function matchBrandIcon(urlOrQuery: string): BrandIconDef | null {
-  const lower = urlOrQuery.toLowerCase();
-  for (const icon of BRAND_ICONS) {
-    if (icon.keywords.some((kw) => lower.includes(kw))) {
-      return icon;
+  const lower = urlOrQuery.trim().toLowerCase();
+  if (!lower) return null;
+
+  const { host, port } = extractSimpleHostAndPort(lower);
+
+  // 1. 优先精确匹配官方域名或子域名（杜绝 npmjs.com 被 nginx-proxy-manager 抢先命中，或 chatgpt.com 被 'ha' 误命中）
+  if (host) {
+    const exactHostHit = BRAND_DEFAULT_HOSTS.get(host);
+    if (exactHostHit) return exactHostHit;
+    for (const [defHost, icon] of BRAND_DEFAULT_HOSTS) {
+      if (host.endsWith(`.${defHost}`)) {
+        return icon;
+      }
     }
   }
-  return null;
+
+  // 2. 拆分词边界并按相关性打分选优（主品牌词/slug/专属端口 > 次级别名，排除泛化分类词误判）
+  const wordTokens = new Set<string>(lower.split(/[^a-z0-9\u4e00-\u9fa5]+/).filter(Boolean));
+  const hostLabels = new Set<string>(host ? host.split('.').filter(Boolean) : []);
+
+  let bestIcon: BrandIconDef | null = null;
+  let bestScore = 0;
+
+  for (const icon of BRAND_ICONS) {
+    let iconScore = 0;
+    let signalHits = 0;
+
+    if (
+      hostLabels.has(icon.slug) ||
+      wordTokens.has(icon.slug) ||
+      (icon.slug.includes('-') && lower.includes(icon.slug))
+    ) {
+      iconScore = 92;
+      signalHits++;
+    }
+
+    for (let i = 0; i < icon.keywords.length; i++) {
+      const kw = icon.keywords[i]!.toLowerCase().trim();
+      if (!kw || GENERIC_AUTO_MATCH_STOPWORDS.has(kw)) continue;
+      if (kw === icon.slug && signalHits > 0) continue;
+
+      const baseWeight = i === 0 ? 82 : Math.max(50, 72 - i * 4);
+
+      // 纯数字关键词（如 '8123'、'8006'、'5000'、'81'）：仅允许匹配非 80/443/8080/3000 的专属服务端口
+      if (/^\d+$/.test(kw)) {
+        if (
+          port &&
+          port === kw &&
+          kw !== '80' &&
+          kw !== '443' &&
+          kw !== '8080' &&
+          kw !== '3000'
+        ) {
+          iconScore = Math.max(iconScore, 86);
+          signalHits++;
+        }
+        continue;
+      }
+
+      // 含中文品牌专名（如 '群晖'、'飞书'、'掘金'）
+      if (CJK_CHAR_RE.test(kw)) {
+        if (lower.includes(kw)) {
+          iconScore = Math.max(iconScore, baseWeight);
+          signalHits++;
+        }
+        continue;
+      }
+
+      // 含点号的域名片段关键词（如 'jd.com'、'x.com'）
+      if (kw.includes('.')) {
+        if (host === kw || host.endsWith(`.${kw}`)) {
+          iconScore = Math.max(iconScore, 95);
+          signalHits++;
+        }
+        continue;
+      }
+
+      // 短英文缩写（<= 3 字符，如 'ha'、'npm'、'pve'、'jd'）：强制要求完整 Token 或域名段相等
+      if (kw.length <= 3) {
+        if (hostLabels.has(kw)) {
+          iconScore = Math.max(iconScore, baseWeight + 4);
+          signalHits++;
+        } else if (wordTokens.has(kw)) {
+          iconScore = Math.max(iconScore, baseWeight);
+          signalHits++;
+        }
+        continue;
+      }
+
+      // 常规 >= 4 字符英文品牌词：匹配完整词/域名段或词前缀/后缀
+      if (hostLabels.has(kw) || wordTokens.has(kw)) {
+        iconScore = Math.max(iconScore, baseWeight + 4);
+        signalHits++;
+        continue;
+      }
+      for (const tok of wordTokens) {
+        if (tok.length >= kw.length && (tok.startsWith(kw) || tok.endsWith(kw))) {
+          iconScore = Math.max(iconScore, baseWeight - 6);
+          signalHits++;
+          break;
+        }
+      }
+    }
+
+    if (signalHits >= 2) {
+      iconScore += 10;
+    }
+
+    if (iconScore > bestScore) {
+      bestScore = iconScore;
+      bestIcon = icon;
+    }
+  }
+  return bestIcon;
 }
 
 export function getBrandIconBySlug(slug: string): BrandIconDef | undefined {
-  return BRAND_ICONS.find((i) => i.slug === slug);
+  return BRAND_ICON_BY_SLUG.get(slug);
 }

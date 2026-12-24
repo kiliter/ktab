@@ -3,6 +3,8 @@ import type { LocalWorkspaceSnapshot } from '../db/localDb';
 import { KtabSyncEngine, type RemoteMergedState } from '../sync/syncEngine';
 import type {
   OutboxCollection,
+  OutboxOp,
+  OutboxPayloadMap,
   SyncConnectionState,
   SyncLogEntry,
   UserSession,
@@ -16,6 +18,8 @@ function nowTimeStr() {
     hour12: false,
   });
 }
+
+let logSeq = 0;
 
 interface Options {
   userSession: UserSession | null;
@@ -61,7 +65,7 @@ export function useWorkspaceSync({
       setSyncing(true);
       if (withPulse) setSyncPulseKey((k) => k + 1);
       setSyncLogs((prev) => [
-        { id: `${Date.now()}-${Math.random()}`, time: nowTimeStr(), message, channel },
+        { id: `log-${Date.now()}-${++logSeq}`, time: nowTimeStr(), message, channel },
         ...prev.slice(0, 14),
       ]);
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
@@ -125,11 +129,11 @@ export function useWorkspaceSync({
   }, [userSession]);
 
   const enqueueMutation = useCallback(
-    (
-      collection: OutboxCollection,
+    <C extends OutboxCollection>(
+      collection: C,
       recordId: string,
-      op: 'upsert' | 'delete',
-      payload: Record<string, unknown>,
+      op: OutboxOp,
+      payload: OutboxPayloadMap[C],
       updatedAtMs: number
     ) => {
       void syncEngineRef.current?.enqueueMutation(

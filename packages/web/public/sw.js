@@ -1,5 +1,5 @@
-const STATIC_CACHE = 'ktab-static-v1';
-const RUNTIME_CACHE = 'ktab-runtime-v1';
+const STATIC_CACHE = 'ktab-static-v2';
+const RUNTIME_CACHE = 'ktab-runtime-v2';
 
 const PRECACHE_URLS = [
   '/',
@@ -32,6 +32,17 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  const type = event.data && event.data.type;
+  if (type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  } else if (type === 'PURGE_CACHES') {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+    );
+  }
+});
+
 function isCacheFirstAsset(pathname) {
   return (
     pathname.startsWith('/assets/') ||
@@ -48,8 +59,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept PocketBase API / SSE realtime streams
-  if (url.pathname.startsWith('/api/')) return;
+  // Never intercept PocketBase API / SSE streams or live version.json probes
+  if (url.pathname.startsWith('/api/') || url.pathname === '/version.json') {
+    return;
+  }
 
   // Cache-first for immutable hashed bundles, brand icons, and built-in wallpapers
   if (isCacheFirstAsset(url.pathname)) {
@@ -68,14 +81,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with cache fallback + silent background update for HTML navigations
+  // Network-first (no-store) for HTML navigations; update STATIC_CACHE consistently so offline fallback never serves stale install-time HTML
   if (request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           if (response && response.ok) {
-            const clone = response.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => cache.put('/index.html', clone));
+            const cloneForIndex = response.clone();
+            const cloneForRoot = response.clone();
+            caches.open(STATIC_CACHE).then((cache) => {
+              cache.put('/index.html', cloneForIndex);
+              cache.put('/', cloneForRoot);
+            });
           }
           return response;
         })

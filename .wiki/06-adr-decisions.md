@@ -159,3 +159,20 @@
 - **影响与约束**：
   - 后续新增任何前景卡片、胶囊或弹窗严禁重新引入 `backdrop-filter: blur(...)`、`#F97316` 或厚重白边；
   - 配合双端 3D 晃动重构（`ShortcutCard` 使用 DOM `contains` 判定 + `EnvHudPopover` 内层 `.env-hud-surface` rAF 倾斜），在彻底消除毛玻璃后进一步释放 GPU 合成余量，稳定锁死 60/120fps。
+
+---
+
+## ADR-012 · 容器内轻量 `entrypoint.sh` 进程守护 + `pb_data/ota` 持久化原子在线热更新（免 `docker.sock`）
+
+- **状态**：已采纳（Accepted · 2026-12-24 · v1.2.8）
+- **背景与问题**：用户希望为 `ktab` 提供开箱即用的单容器生产 Docker 镜像，并借鉴开源项目 `MoviePilot`（V3）在设置中心直接支持可视化在线更新与国内 `GITHUB_PROXY` 加速，同时不能破坏单容器轻量架构、不能挂载等价宿主机 `root` 权限的 `/var/run/docker.sock`，也不能在容器重建后回退到旧镜像代码或因浏览器静态缓存滞留导致旧 JS 分包白屏。
+- **最终决策**：
+  1. **三阶段单容器镜像 + PID 1 轻量 POSIX 守护器**：根 [`Dockerfile`](../Dockerfile) 将默认静态产物与 Hooks 固化于 `/pb/defaults/`，由 [`entrypoint.sh`](../packages/server/entrypoint.sh) 作为 PID 1 托管 PocketBase 子进程；无需安装重型 Python `supervisord` 或挂载 `/var/run/docker.sock`。
+  2. **单卷 `pb_data/ota/` 持久化 + 智能版本仲裁 + 8 秒健康自检回滚**：在线更新下载并经 SHA-256 校验、防 Tar-Slip 解压后的版本落盘于 `/pb/pb_data/ota/releases/<version>/`，切换前自动调用 `$app.createBackup()` 生成 SQLite 快照；热切换后 8 秒内探测 `/api/health` 失败自动切回上一版本；容器启动时自动比对 `镜像版本 vs OTA 版本`，当用户拉取更高版本 Docker 镜像时自动升级采用镜像新基线。
+  3. **MoviePilot V3 风格异步体验 + 四重静态缓存刷新提示**：内置 `GITHUB_PROXY` 加速与 `/releases/latest` 限流兜底，后台 6 小时静默检查绝不阻塞容器启动；前端通过编译版本号 + `/version.json` 指纹对账、`vite:preloadError` 拦截、Service Worker 监听与跨标签 `BroadcastChannel` 驱动 [`AssetUpdateBanner.tsx`](../packages/web/src/components/AssetUpdateBanner.tsx) 弹出零动画压力的「立即刷新」胶囊。
+- **被否决的备选方案**：
+  - 挂载 `/var/run/docker.sock` 在容器内拉取新镜像重建自身：相当于赋予 Web 容器宿主机最高 `root` 逃逸权限，安全风险不可接受。
+  - 启动脚本 `entrypoint.sh` 每次启动同步联网拉 GitHub 代码并写容器临时层（早期 MoviePilot V1/V2 模式）：国内网络抖动会直接卡死容器启动导致新标签页无法访问，且 `docker compose down && up -d` 重建容器会丢失更新。
+- **影响与约束**：
+  - 生产部署仅需挂载 `./pb_data:/pb/pb_data` 单目录，保持单容器 PocketBase + 宿主机 Lucky 反代红线不变；
+  - 顶栏更新提示点与静态资源刷新胶囊严禁使用 `animate-ping`/`animate-pulse` 或定时高频轮询，维持工作台空闲态 `0` 无限动画与 `0` 新标签页额外 GitHub 请求。

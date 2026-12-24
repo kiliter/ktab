@@ -5,10 +5,8 @@ import {
   type BridgeOpenTabItem,
   type DominantTone,
   type KtabAuthSyncMessage,
-  type KtabCaptureTabReqMessage,
   type KtabFetchFaviconReqMessage,
   type KtabListTabsReqMessage,
-  type KtabOpenUrlMessage,
   type KtabReadyMessage,
   type KtabThemeSyncMessage,
   type KtabWebToExtMessage,
@@ -23,12 +21,6 @@ export interface ExtensionFaviconResponse {
   error?: string;
 }
 
-export interface ExtensionCapturedTab {
-  title: string;
-  url: string;
-  faviconDataUrl?: string;
-}
-
 export type ExtensionOpenTab = BridgeOpenTabItem;
 
 type PendingResolver<T> = {
@@ -37,9 +29,9 @@ type PendingResolver<T> = {
 };
 
 const pendingFaviconReqs = new Map<string, PendingResolver<ExtensionFaviconResponse | null>>();
-const pendingTabReqs = new Map<string, PendingResolver<ExtensionCapturedTab | null>>();
 const pendingListTabsReqs = new Map<string, PendingResolver<ExtensionOpenTab[] | null>>();
 let listenerAttached = false;
+let reqSeq = 0;
 
 /**
  * Returns true when ktab Web PWA is running embedded inside the Chrome MV3 thin-shell iframe.
@@ -75,6 +67,39 @@ function postToHost(message: KtabWebToExtMessage): void {
   }
 }
 
+function settlePending<T>(
+  map: Map<string, PendingResolver<T>>,
+  requestId: string,
+  value: T
+): void {
+  const pending = map.get(requestId);
+  if (!pending) return;
+  window.clearTimeout(pending.timer);
+  map.delete(requestId);
+  pending.resolve(value);
+}
+
+function sendTimedBridgeRequest<T>(
+  prefix: string,
+  map: Map<string, PendingResolver<T | null>>,
+  timeoutMs: number,
+  buildMessage: (requestId: string) => KtabWebToExtMessage
+): Promise<T | null> {
+  ensureMessageListener();
+  if (!isRunningInExtensionHost()) {
+    return Promise.resolve(null);
+  }
+  const requestId = `${prefix}-${Date.now()}-${++reqSeq}`;
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      map.delete(requestId);
+      resolve(null);
+    }, timeoutMs);
+    map.set(requestId, { resolve, timer });
+    postToHost(buildMessage(requestId));
+  });
+}
+
 function ensureMessageListener(): void {
   if (listenerAttached || typeof window === 'undefined') return;
   listenerAttached = true;
@@ -93,40 +118,16 @@ function ensureMessageListener(): void {
 
     if (msg.type === BRIDGE_MESSAGE_TYPES.FETCH_FAVICON_RES) {
       const { requestId, ok, dataUrl, title, source, error } = msg.payload;
-      const pending = pendingFaviconReqs.get(requestId);
-      if (pending) {
-        window.clearTimeout(pending.timer);
-        pendingFaviconReqs.delete(requestId);
-        pending.resolve(
-          ok
-            ? { requestId, dataUrl, title, source }
-            : { requestId, error: error ?? 'Failed to fetch favicon' }
-        );
-      }
-    } else if (msg.type === BRIDGE_MESSAGE_TYPES.CAPTURE_TAB_RES) {
-      const { requestId, ok, title, url, faviconDataUrl } = msg.payload;
-      const pending = pendingTabReqs.get(requestId);
-      if (pending) {
-        window.clearTimeout(pending.timer);
-        pendingTabReqs.delete(requestId);
-        if (ok && url) {
-          pending.resolve({
-            title: title || url,
-            url,
-            faviconDataUrl,
-          });
-        } else {
-          pending.resolve(null);
-        }
-      }
+      settlePending(
+        pendingFaviconReqs,
+        requestId,
+        ok
+          ? { requestId, dataUrl, title, source }
+          : { requestId, error: error ?? 'Failed to fetch favicon' }
+      );
     } else if (msg.type === BRIDGE_MESSAGE_TYPES.LIST_TABS_RES) {
       const { requestId, ok, tabs } = msg.payload;
-      const pending = pendingListTabsReqs.get(requestId);
-      if (pending) {
-        window.clearTimeout(pending.timer);
-        pendingListTabsReqs.delete(requestId);
-        pending.resolve(ok && Array.isArray(tabs) ? tabs : []);
-      }
+      settlePending(pendingListTabsReqs, requestId, ok && Array.isArray(tabs) ? tabs : []);
     }
   });
 }
@@ -188,7 +189,12 @@ export function syncAuthToExtension(
         displayName: payload.displayName,
         groups: payload.groups
           .filter((g) => !g.deletedAtMs)
-          .map((g) => ({ id: g.id, name: g.name, accent: g.accent })),
+          .map((g) => ({
+            id: g.id,
+            name: g.name,
+            accent: g.accent,
+            sortOrder: g.sortOrder,
+          })),
       },
     })
   );
@@ -219,61 +225,18 @@ export function requestFaviconFromExtension(
   url: string,
   options: { size?: number; allowIntranetFetch?: boolean; timeoutMs?: number } = {}
 ): Promise<ExtensionFaviconResponse | null> {
-  ensureMessageListener();
-  if (!isRunningInExtensionHost()) {
-    return Promise.resolve(null);
-  }
-
   const { size = 64, allowIntranetFetch = true, timeoutMs = 2400 } = options;
-  const requestId = `fav-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      pendingFaviconReqs.delete(requestId);
-      resolve(null);
-    }, timeoutMs);
-
-    pendingFaviconReqs.set(requestId, { resolve, timer });
-    postToHost(
-      createBridgeMessage<KtabFetchFaviconReqMessage>({
-        type: BRIDGE_MESSAGE_TYPES.FETCH_FAVICON_REQ,
-        payload: {
-          requestId,
-          url,
-          size,
-          allowIntranetFetch,
-        },
-      })
-    );
-  });
-}
-
-/**
- * Requests current active tab info via `KTAB_CAPTURE_TAB_REQ` -> `KTAB_CAPTURE_TAB_RES`.
- */
-export function requestActiveTabFromExtension(
-  timeoutMs = 1800
-): Promise<ExtensionCapturedTab | null> {
-  ensureMessageListener();
-  if (!isRunningInExtensionHost()) {
-    return Promise.resolve(null);
-  }
-
-  const requestId = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      pendingTabReqs.delete(requestId);
-      resolve(null);
-    }, timeoutMs);
-
-    pendingTabReqs.set(requestId, { resolve, timer });
-    postToHost(
-      createBridgeMessage<KtabCaptureTabReqMessage>({
-        type: BRIDGE_MESSAGE_TYPES.CAPTURE_TAB_REQ,
-        payload: { requestId },
-      })
-    );
-  });
+  return sendTimedBridgeRequest('fav', pendingFaviconReqs, timeoutMs, (requestId) =>
+    createBridgeMessage<KtabFetchFaviconReqMessage>({
+      type: BRIDGE_MESSAGE_TYPES.FETCH_FAVICON_REQ,
+      payload: {
+        requestId,
+        url,
+        size,
+        allowIntranetFetch,
+      },
+    })
+  );
 }
 
 /**
@@ -282,37 +245,10 @@ export function requestActiveTabFromExtension(
 export function requestOpenTabsFromExtension(
   timeoutMs = 2000
 ): Promise<ExtensionOpenTab[] | null> {
-  ensureMessageListener();
-  if (!isRunningInExtensionHost()) {
-    return Promise.resolve(null);
-  }
-
-  const requestId = `tabs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      pendingListTabsReqs.delete(requestId);
-      resolve(null);
-    }, timeoutMs);
-
-    pendingListTabsReqs.set(requestId, { resolve, timer });
-    postToHost(
-      createBridgeMessage<KtabListTabsReqMessage>({
-        type: BRIDGE_MESSAGE_TYPES.LIST_TABS_REQ,
-        payload: { requestId },
-      })
-    );
-  });
-}
-
-/**
- * Optional helper for opening URLs via extension host when embedded.
- */
-export function requestOpenUrlViaExtension(url: string, openInNewTab: boolean): void {
-  ensureMessageListener();
-  postToHost(
-    createBridgeMessage<KtabOpenUrlMessage>({
-      type: BRIDGE_MESSAGE_TYPES.OPEN_URL,
-      payload: { url, openInNewTab, active: true },
+  return sendTimedBridgeRequest('tabs', pendingListTabsReqs, timeoutMs, (requestId) =>
+    createBridgeMessage<KtabListTabsReqMessage>({
+      type: BRIDGE_MESSAGE_TYPES.LIST_TABS_REQ,
+      payload: { requestId },
     })
   );
 }

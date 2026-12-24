@@ -1,14 +1,22 @@
 // ktab PocketBase JSVM 共享工具库（纯 ES6，兼容 Goja JSVM 与 Node.js）
-// 注意：文件名不以 .pb.js 结尾，仅供 main.pb.js 内通过 require(__hooks + "/ktab_lib.js") 加载。
+// 注意：文件名不以 .pb.js 结尾，仅供 main.pb.js 及各处理器通过 require(__hooks + "/ktab_lib.js") 加载。
 "use strict";
 
 const BASE64_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+// O(1) ASCII 查表解码，消除 256KB 载荷在 Goja 中的 O(64*N) indexOf 扫描
+const BASE64_LOOKUP = new Array(128);
+for (let i = 0; i < 128; i++) BASE64_LOOKUP[i] = -1;
+for (let i = 0; i < BASE64_CHARS.length; i++) {
+  BASE64_LOOKUP[BASE64_CHARS.charCodeAt(i)] = i;
+}
+BASE64_LOOKUP["-".charCodeAt(0)] = 62;
+BASE64_LOOKUP["_".charCodeAt(0)] = 63;
+
 /**
  * 已知 WebAuthn AAGUID -> 人类可读提供方名称映射表
- * 覆盖 Bitwarden、iCloud Keychain、Chrome/Google Password Manager、1Password、Windows Hello、YubiKey 等主流认证器
  */
 const AAGUID_PROVIDERS = {
   "d548826e-79b4-db40-a3d8-11116f7e8349": "Bitwarden",
@@ -36,15 +44,98 @@ const AAGUID_PROVIDERS = {
 };
 
 // ============================================================================
-// UTF-8 / Base64 / Base64URL / Base32 编解码（纯 JS，不依赖 Node Buffer / atob）
+// 跨 Hook 公共请求/响应/鉴权与有界 Store 辅助函数
+// ============================================================================
+
+function jsonError(e, status, msg, extra) {
+  const payload = Object.assign({ error: msg, message: msg }, extra || {});
+  return e.json(status, payload);
+}
+
+function readBody(e) {
+  return (e && e.requestInfo && e.requestInfo().body) || {};
+}
+
+function requireAdmin(e, forbiddenMsg) {
+  if (!e || !e.auth) {
+    jsonError(e, 401, "请先登录账号");
+    return false;
+  }
+  if (String(e.auth.getString("role") || "").toLowerCase() !== "admin") {
+    jsonError(e, 403, forbiddenMsg || "仅系统管理员可执行此操作");
+    return false;
+  }
+  return true;
+}
+
+function findFirstOrNull(app, collection, field, value) {
+  try {
+    return app.findFirstRecordByData(collection, field, value);
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackBoundedStoreEntry(
+  store,
+  indexKey,
+  entryPrefix,
+  id,
+  valueStr,
+  expMs,
+  nowMs,
+  maxEntries
+) {
+  const limit = maxEntries || 256;
+  let list = [];
+  try {
+    const raw = store.get(indexKey);
+    if (raw) {
+      const parsed = JSON.parse(String(raw));
+      if (Array.isArray(parsed)) list = parsed;
+    }
+  } catch (_) {
+    list = [];
+  }
+
+  const active = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item || !item.id || typeof item.exp !== "number") continue;
+    if (item.exp <= nowMs || item.id === id) {
+      try {
+        store.remove(entryPrefix + item.id);
+      } catch (_) {}
+      continue;
+    }
+    active.push(item);
+  }
+
+  while (active.length >= limit) {
+    const oldest = active.shift();
+    if (oldest && oldest.id) {
+      try {
+        store.remove(entryPrefix + oldest.id);
+      } catch (_) {}
+    }
+  }
+
+  store.set(entryPrefix + id, valueStr);
+  active.push({ id, exp: expMs });
+  store.set(indexKey, JSON.stringify(active));
+}
+
+// ============================================================================
+// UTF-8 / Base64 / Base64URL / Base32 编解码（分块 join 优化，消除 += 内存拷贝）
 // ============================================================================
 
 function utf8ToBytes(str) {
+  const s = String(str || "");
   const bytes = [];
-  for (let i = 0; i < str.length; i++) {
-    let code = str.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-      const low = str.charCodeAt(++i);
+  for (let i = 0; i < s.length; i++) {
+    let code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) {
+      const low = s.charCodeAt(++i);
       code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
     }
     if (code < 0x80) {
@@ -70,34 +161,38 @@ function utf8ToBytes(str) {
 }
 
 function bytesToUtf8(bytes) {
-  let out = "";
+  if (!bytes || !bytes.length) return "";
+  const parts = [];
   let i = 0;
   while (i < bytes.length) {
     const b0 = bytes[i++] & 0xff;
     if (b0 < 0x80) {
-      out += String.fromCharCode(b0);
+      parts.push(String.fromCharCode(b0));
     } else if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
       const b1 = bytes[i++] & 0x3f;
-      out += String.fromCharCode(((b0 & 0x1f) << 6) | b1);
+      parts.push(String.fromCharCode(((b0 & 0x1f) << 6) | b1));
     } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
       const b1 = bytes[i++] & 0x3f;
       const b2 = bytes[i++] & 0x3f;
-      out += String.fromCharCode(((b0 & 0x0f) << 12) | (b1 << 6) | b2);
+      parts.push(String.fromCharCode(((b0 & 0x0f) << 12) | (b1 << 6) | b2));
     } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
       const b1 = bytes[i++] & 0x3f;
       const b2 = bytes[i++] & 0x3f;
       const b3 = bytes[i++] & 0x3f;
       const cp = ((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3;
       const offset = cp - 0x10000;
-      out += String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff));
+      parts.push(
+        String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff))
+      );
     }
   }
-  return out;
+  return parts.join("");
 }
 
 function bytesToBase64(bytes) {
-  let out = "";
-  const len = bytes.length;
+  const len = bytes ? bytes.length : 0;
+  if (!len) return "";
+  const chunks = [];
   for (let i = 0; i < len; i += 3) {
     const b0 = bytes[i] & 0xff;
     const has1 = i + 1 < len;
@@ -105,12 +200,18 @@ function bytesToBase64(bytes) {
     const b1 = has1 ? bytes[i + 1] & 0xff : 0;
     const b2 = has2 ? bytes[i + 2] & 0xff : 0;
     const triplet = (b0 << 16) | (b1 << 8) | b2;
-    out += BASE64_CHARS[(triplet >> 18) & 0x3f];
-    out += BASE64_CHARS[(triplet >> 12) & 0x3f];
-    out += has1 ? BASE64_CHARS[(triplet >> 6) & 0x3f] : "=";
-    out += has2 ? BASE64_CHARS[triplet & 0x3f] : "=";
+    chunks.push(
+      BASE64_CHARS[(triplet >> 18) & 0x3f],
+      BASE64_CHARS[(triplet >> 12) & 0x3f],
+      has1 ? BASE64_CHARS[(triplet >> 6) & 0x3f] : "=",
+      has2 ? BASE64_CHARS[triplet & 0x3f] : "="
+    );
   }
-  return out;
+  return chunks.join("");
+}
+
+function base64EncodeUtf8(str) {
+  return bytesToBase64(utf8ToBytes(str));
 }
 
 function base64UrlEncodeBytes(bytes) {
@@ -126,17 +227,14 @@ function base64UrlEncodeUtf8(str) {
 
 function base64UrlDecodeToBytes(input) {
   if (!input || typeof input !== "string") return [];
-  const normalized = input
-    .trim()
-    .replace(/-/g, "+")
-    .replace(/_/g, "/")
-    .replace(/[^A-Za-z0-9+/=]/g, "");
-  const clean = normalized.replace(/=+$/, "");
   const out = [];
   let buffer = 0;
   let bits = 0;
-  for (let i = 0; i < clean.length; i++) {
-    const val = BASE64_CHARS.indexOf(clean[i]);
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code === 61 /* '=' */) break;
+    if (code >= 128) continue;
+    const val = BASE64_LOOKUP[code];
     if (val < 0) continue;
     buffer = (buffer << 6) | val;
     bits += 6;
@@ -155,19 +253,19 @@ function base64UrlDecodeToUtf8(input) {
 function bytesToBase32(bytes) {
   let bits = 0;
   let value = 0;
-  let output = "";
+  const out = [];
   for (let i = 0; i < bytes.length; i++) {
     value = (value << 8) | (bytes[i] & 0xff);
     bits += 8;
     while (bits >= 5) {
-      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      out.push(BASE32_ALPHABET[(value >>> (bits - 5)) & 31]);
       bits -= 5;
     }
   }
   if (bits > 0) {
-    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+    out.push(BASE32_ALPHABET[(value << (5 - bits)) & 31]);
   }
-  return output;
+  return out.join("");
 }
 
 function base32ToBytes(secret) {
@@ -191,11 +289,15 @@ function base32ToBytes(secret) {
 }
 
 // ============================================================================
-// RFC 6238 TOTP (纯 JS SHA-1 + HMAC-SHA1)
+// SHA-1 / HMAC-SHA1 (RFC 6238 TOTP) & SHA-256 (WebAuthn rpIdHash 校验)
 // ============================================================================
 
 function rol32(val, shift) {
   return ((val << shift) | (val >>> (32 - shift))) >>> 0;
+}
+
+function ror32(val, shift) {
+  return ((val >>> shift) | (val << (32 - shift))) >>> 0;
 }
 
 function sha1Bytes(inputBytes) {
@@ -289,6 +391,113 @@ function sha1Bytes(inputBytes) {
   return out;
 }
 
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function sha256Bytes(inputBytes) {
+  const msg = inputBytes.slice();
+  const bitLen = msg.length * 8;
+  msg.push(0x80);
+  while (msg.length % 64 !== 56) {
+    msg.push(0);
+  }
+  const hi = Math.floor(bitLen / 0x100000000);
+  const lo = bitLen >>> 0;
+  msg.push(
+    (hi >>> 24) & 0xff,
+    (hi >>> 16) & 0xff,
+    (hi >>> 8) & 0xff,
+    hi & 0xff,
+    (lo >>> 24) & 0xff,
+    (lo >>> 16) & 0xff,
+    (lo >>> 8) & 0xff,
+    lo & 0xff
+  );
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Array(64);
+  for (let chunk = 0; chunk < msg.length; chunk += 64) {
+    for (let i = 0; i < 16; i++) {
+      const idx = chunk + i * 4;
+      w[i] =
+        ((msg[idx] << 24) |
+          (msg[idx + 1] << 16) |
+          (msg[idx + 2] << 8) |
+          msg[idx + 3]) >>>
+        0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = ror32(w[i - 15], 7) ^ ror32(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = ror32(w[i - 2], 17) ^ ror32(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i++) {
+      const S1 = ror32(e, 6) ^ ror32(e, 11) ^ ror32(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ror32(a, 2) ^ ror32(a, 13) ^ ror32(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  const out = [];
+  const hs = [h0, h1, h2, h3, h4, h5, h6, h7];
+  for (let i = 0; i < hs.length; i++) {
+    out.push(
+      (hs[i] >>> 24) & 0xff,
+      (hs[i] >>> 16) & 0xff,
+      (hs[i] >>> 8) & 0xff,
+      hs[i] & 0xff
+    );
+  }
+  return out;
+}
+
 function hmacSha1Bytes(keyBytes, messageBytes) {
   const blockSize = 64;
   let key = keyBytes.slice();
@@ -349,6 +558,15 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+function constantTimeEqualBytes(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= (a[i] & 0xff) ^ (b[i] & 0xff);
+  }
+  return diff === 0;
+}
+
 function verifyTotpCode(secretBase32, code, timestampMs, windowSteps) {
   const normalized = String(code || "").replace(/\s+/g, "");
   if (!/^\d{6}$/.test(normalized)) return false;
@@ -364,7 +582,6 @@ function verifyTotpCode(secretBase32, code, timestampMs, windowSteps) {
 }
 
 function generateTotpSecretFromRandomString(randomStr) {
-  // 使用 PB $security.randomString 生成的高熵字节编码为 32 位 Base32 密钥（160 bit）
   const bytes = utf8ToBytes(randomStr).slice(0, 20);
   while (bytes.length < 20) {
     bytes.push((bytes.length * 37 + 13) & 0xff);
@@ -373,20 +590,19 @@ function generateTotpSecretFromRandomString(randomStr) {
 }
 
 // ============================================================================
-// 严格 SSRF 防护与纯 JS URL 解析器
+// 严格 SSRF 防护（含 8×16-bit 标准展开 IPv6 位掩码校验）与纯 JS URL 解析器
 // ============================================================================
 
 function parseHttpUrl(rawUrl) {
   const trimmed = String(rawUrl || "").trim();
   const match = trimmed.match(
-    /^(https?):\/\/([^/?#]+)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/i
+    /^(https?):\/\/([^/?#\s]+)(\/[^?#\s]*)?(\?[^#\s]*)?(#.*)?$/i
   );
   if (!match) return null;
 
   const protocol = match[1].toLowerCase() + ":";
   const authority = match[2];
   if (authority.indexOf("@") !== -1) {
-    // 拒绝内嵌凭据 user:pass@host，防止解析歧义绕过 SSRF
     return null;
   }
 
@@ -394,7 +610,7 @@ function parseHttpUrl(rawUrl) {
   let port = "";
   if (authority.startsWith("[")) {
     const closeIdx = authority.indexOf("]");
-    if (closeIdx === -1) return null;
+    if (closeIdx <= 1) return null;
     hostname = authority.slice(1, closeIdx).toLowerCase();
     const rest = authority.slice(closeIdx + 1);
     if (rest && !/^:\d{1,5}$/.test(rest)) return null;
@@ -428,7 +644,6 @@ function parseHttpUrl(rawUrl) {
 }
 
 function parseIpv4Octets(host) {
-  // 识别纯十进制整数 IP（如 2130706433）或十六进制 IP（如 0x7f000001）
   if (/^\d+$/.test(host)) {
     const num = Number(host);
     if (!Number.isFinite(num) || num < 0 || num > 0xffffffff) return null;
@@ -470,7 +685,6 @@ function parseIpv4Octets(host) {
     nums.push(val);
   }
 
-  // 支持标准 4 段与传统短格式（如 127.1）
   if (nums.length === 4) {
     if (nums.some((n) => n > 255)) return null;
     return nums;
@@ -487,36 +701,89 @@ function parseIpv4Octets(host) {
 }
 
 function isBlockedIpv4(octets) {
-  const [a, b] = octets;
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-  if (a === 127) return true; // 127.0.0.0/8
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 192 && b === 0) return true; // 192.0.0.0/24, 192.0.2.0/24
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
-  if (a >= 224) return true; // Multicast & Reserved
+  const a = octets[0];
+  const b = octets[1];
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
   return false;
 }
 
+function parseIpv6Words(rawHost) {
+  const host = String(rawHost || "")
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .split("%")[0];
+  if (!host || host.indexOf(":") === -1) return null;
+
+  const dcParts = host.split("::");
+  if (dcParts.length > 2) return null;
+
+  function parseSide(side) {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.indexOf(".") !== -1) {
+        if (i !== tokens.length - 1) return null;
+        const v4 = parseIpv4Octets(tok);
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  }
+
+  const left = parseSide(dcParts[0]);
+  if (!left) return null;
+
+  if (dcParts.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+
+  const right = parseSide(dcParts[1]);
+  if (!right) return null;
+  const zeroCount = 8 - left.length - right.length;
+  if (zeroCount < 1) return null;
+
+  const words = [0, 0, 0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < left.length; i++) words[i] = left[i];
+  for (let i = 0; i < right.length; i++) words[left.length + zeroCount + i] = right[i];
+  return words;
+}
+
 function isBlockedIpv6(host) {
-  const h = host.toLowerCase();
-  if (h === "::1" || h === "::" || h === "0:0:0:0:0:0:0:1" || h === "0:0:0:0:0:0:0:0") {
+  const words = parseIpv6Words(host);
+  if (!words) return true;
+  const w0 = words[0];
+  const w1 = words[1];
+  const w2 = words[2];
+
+  // RFC 4291: 公网 Global Unicast IPv6 仅分配在 2000::/3；其余所有保留/回环/映射/私网/链路本地/组播段一律阻断
+  if ((w0 & 0xe000) !== 0x2000) {
     return true;
   }
-  // fc00::/7 (Unique Local Address: fc00..fdff)
-  if (/^f[cd][0-9a-f]{2}:/.test(h) || /^f[cd][0-9a-f]{2}$/.test(h)) {
-    return true;
-  }
-  // fe80::/10 (Link-local) & ff00::/8 (Multicast)
-  if (/^fe[89ab][0-9a-f]:/.test(h) || /^ff[0-9a-f]{2}:/.test(h)) {
-    return true;
-  }
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1 等) 一律拦截，避免绕过 IPv4 黑名单
-  if (h.indexOf("::ffff:") !== -1 || h.indexOf("0:0:0:0:0:ffff:") !== -1) {
-    return true;
+  if (w0 === 0x2001 && w1 === 0x0db8) return true;
+  if (w0 === 0x2001 && w1 === 0x0000) return true;
+  if (w0 === 0x2002) {
+    return isBlockedIpv4([
+      (w1 >>> 8) & 0xff,
+      w1 & 0xff,
+      (w2 >>> 8) & 0xff,
+      w2 & 0xff,
+    ]);
   }
   return false;
 }
@@ -529,10 +796,12 @@ function validateSafeUrl(rawUrl) {
   const host = parsed.hostname.replace(/\.+$/, "");
 
   if (
+    !host ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
+    host.endsWith(".lan") ||
     host.endsWith(".home.arpa") ||
     host === "ip6-localhost" ||
     host === "ip6-loopback"
@@ -555,7 +824,6 @@ function validateSafeUrl(rawUrl) {
     return { ok: true, parsed };
   }
 
-  // 要求公网域名至少包含一个点号（拒绝单标签内网主机名如 http://nas 或 http://redis）
   if (host.indexOf(".") === -1) {
     return { ok: false, reason: "禁止抓取无公网后缀的内网主机名" };
   }
@@ -567,6 +835,7 @@ function resolveRelativeUrl(baseParsed, ref) {
   const raw = String(ref || "").trim();
   if (!raw) return "";
   if (/^https?:\/\//i.test(raw)) return raw;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return "";
   if (raw.startsWith("//")) return baseParsed.protocol + raw;
   if (raw.startsWith("/")) return baseParsed.origin + raw;
   const dir = baseParsed.pathname.replace(/\/[^/]*$/, "/");
@@ -574,28 +843,57 @@ function resolveRelativeUrl(baseParsed, ref) {
 }
 
 // ============================================================================
-// HTML 标题与最佳 Favicon 提取
+// HTML 标题与最佳 Favicon 提取（单遍实体解码 + </head> 提前截断）
 // ============================================================================
 
+const NAMED_HTML_ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  middot: "·",
+  copy: "©",
+};
+
 function decodeHtmlEntities(str) {
-  return String(str || "")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;|&#x27;/gi, "'")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&#(\d+);/g, (_, num) => {
-      const code = parseInt(num, 10);
-      return Number.isFinite(code) ? String.fromCharCode(code) : "";
-    })
+  if (!str) return "";
+  return String(str)
+    .replace(
+      /&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z]+));/g,
+      (raw, hex, dec, name) => {
+        if (hex) {
+          const cp = parseInt(hex, 16);
+          if (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff) {
+            return String.fromCodePoint(cp);
+          }
+          return raw;
+        }
+        if (dec) {
+          const cp = parseInt(dec, 10);
+          if (Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff) {
+            return String.fromCodePoint(cp);
+          }
+          return raw;
+        }
+        if (name) {
+          const mapped = NAMED_HTML_ENTITIES[name.toLowerCase()];
+          if (mapped !== undefined) return mapped;
+        }
+        return raw;
+      }
+    )
     .replace(/\s+/g, " ")
     .trim();
 }
 
 function parseTagAttributes(tagStr) {
   const attrs = {};
-  const attrRe = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
+  const attrRe = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
   let m;
   while ((m = attrRe.exec(tagStr)) !== null) {
     const key = m[1].toLowerCase();
@@ -611,13 +909,15 @@ function scoreIconCandidate(rel, type, sizes, href) {
   const lowerHref = (href || "").toLowerCase();
   let score = 10;
 
-  if (lowerType.indexOf("svg") !== -1 || /\.svg(\?|$)/i.test(lowerHref)) {
+  if (lowerType.indexOf("svg") !== -1 || /\.svg([?#]|$)/i.test(lowerHref)) {
     score += 95;
   }
   if (lowerRel.indexOf("apple-touch-icon") !== -1) {
     score += 80;
-  } else if (lowerRel.indexOf("icon") !== -1) {
+  } else if (lowerRel.indexOf("icon") !== -1 && lowerRel.indexOf("mask-icon") === -1) {
     score += 50;
+  } else if (lowerRel.indexOf("mask-icon") !== -1) {
+    score += 30;
   }
 
   const sizeMatch = String(sizes || "").match(/(\d+)\s*x\s*(\d+)/i);
@@ -628,11 +928,11 @@ function scoreIconCandidate(rel, type, sizes, href) {
     else if (dim >= 32) score += 12;
   }
 
-  if (/\.png(\?|$)/i.test(lowerHref) || lowerType.indexOf("png") !== -1) {
-    score += 15;
-  } else if (/\.webp(\?|$)/i.test(lowerHref) || lowerType.indexOf("webp") !== -1) {
+  if (/\.webp([?#]|$)/i.test(lowerHref) || lowerType.indexOf("webp") !== -1) {
     score += 18;
-  } else if (/\.ico(\?|$)/i.test(lowerHref)) {
+  } else if (/\.png([?#]|$)/i.test(lowerHref) || lowerType.indexOf("png") !== -1) {
+    score += 15;
+  } else if (/\.ico([?#]|$)/i.test(lowerHref)) {
     score += 4;
   }
 
@@ -640,7 +940,9 @@ function scoreIconCandidate(rel, type, sizes, href) {
 }
 
 function extractHtmlMeta(html, baseParsed) {
-  const snippet = String(html || "").slice(0, 200000);
+  const capped = String(html || "").slice(0, 120000);
+  const headEnd = capped.search(/<\/head\s*>/i);
+  const snippet = headEnd !== -1 ? capped.slice(0, headEnd + 7) : capped;
   let title = "";
 
   const titleMatch = snippet.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -656,7 +958,7 @@ function extractHtmlMeta(html, baseParsed) {
       const prop = (attrs.property || attrs.name || "").toLowerCase();
       if ((prop === "og:title" || prop === "twitter:title") && attrs.content) {
         title = decodeHtmlEntities(attrs.content);
-        break;
+        if (title) break;
       }
     }
   }
@@ -668,10 +970,7 @@ function extractHtmlMeta(html, baseParsed) {
     const attrs = parseTagAttributes(lm[0]);
     const rel = (attrs.rel || "").toLowerCase();
     if (!attrs.href) continue;
-    if (
-      rel.indexOf("icon") !== -1 ||
-      rel.indexOf("apple-touch-icon") !== -1
-    ) {
+    if (rel.indexOf("icon") !== -1 || rel.indexOf("apple-touch-icon") !== -1) {
       const resolved = resolveRelativeUrl(baseParsed, attrs.href);
       if (resolved) {
         candidates.push({
@@ -684,9 +983,7 @@ function extractHtmlMeta(html, baseParsed) {
 
   candidates.sort((a, b) => b.score - a.score);
   const iconUrl =
-    candidates.length > 0
-      ? candidates[0].url
-      : baseParsed.origin + "/favicon.ico";
+    candidates.length > 0 ? candidates[0].url : baseParsed.origin + "/favicon.ico";
 
   return {
     title: title || baseParsed.hostname,
@@ -695,8 +992,11 @@ function extractHtmlMeta(html, baseParsed) {
 }
 
 // ============================================================================
-// WebAuthn AuthenticatorData / CBOR Attestation 解析与 AAGUID 识别
+// WebAuthn AuthenticatorData / 有界防 DoS CBOR 解析与 AAGUID 识别
 // ============================================================================
+
+const MAX_CBOR_INPUT_BYTES = 16384;
+const MAX_CBOR_DEPTH = 6;
 
 function formatUuidFromBytes(bytes, offset) {
   const hex = [];
@@ -717,24 +1017,37 @@ function formatUuidFromBytes(bytes, offset) {
   ).toLowerCase();
 }
 
-function decodeCborValue(bytes, offset) {
-  if (offset >= bytes.length) return { value: null, next: offset };
+function decodeCborValue(bytes, offset, depth) {
+  const curDepth = depth || 0;
+  if (!bytes || bytes.length > MAX_CBOR_INPUT_BYTES || curDepth > MAX_CBOR_DEPTH) {
+    throw new Error("CBOR payload exceeds safety limits");
+  }
+  if (offset >= bytes.length) {
+    throw new Error("Unexpected CBOR EOF");
+  }
+
   const initial = bytes[offset++];
   const major = initial >> 5;
   const additional = initial & 0x1f;
+  if (additional >= 27) {
+    throw new Error("Unsupported CBOR 64-bit or indefinite length");
+  }
 
   let length = additional;
   if (additional === 24) {
-    length = bytes[offset++];
+    if (offset + 1 > bytes.length) throw new Error("Truncated CBOR uint8");
+    length = bytes[offset++] & 0xff;
   } else if (additional === 25) {
-    length = (bytes[offset] << 8) | bytes[offset + 1];
+    if (offset + 2 > bytes.length) throw new Error("Truncated CBOR uint16");
+    length = ((bytes[offset] & 0xff) << 8) | (bytes[offset + 1] & 0xff);
     offset += 2;
   } else if (additional === 26) {
+    if (offset + 4 > bytes.length) throw new Error("Truncated CBOR uint32");
     length =
-      ((bytes[offset] << 24) |
-        (bytes[offset + 1] << 16) |
-        (bytes[offset + 2] << 8) |
-        bytes[offset + 3]) >>>
+      (((bytes[offset] & 0xff) << 24) |
+        ((bytes[offset + 1] & 0xff) << 16) |
+        ((bytes[offset + 2] & 0xff) << 8) |
+        (bytes[offset + 3] & 0xff)) >>>
       0;
     offset += 4;
   }
@@ -746,32 +1059,40 @@ function decodeCborValue(bytes, offset) {
     return { value: -1 - length, next: offset };
   }
   if (major === 2) {
-    const slice = bytes.slice(offset, offset + length);
-    return { value: slice, next: offset + length };
+    if (length > bytes.length - offset) throw new Error("CBOR byte string out of bounds");
+    return { value: bytes.slice(offset, offset + length), next: offset + length };
   }
   if (major === 3) {
-    const slice = bytes.slice(offset, offset + length);
-    return { value: bytesToUtf8(slice), next: offset + length };
+    if (length > bytes.length - offset) throw new Error("CBOR text string out of bounds");
+    return { value: bytesToUtf8(bytes.slice(offset, offset + length)), next: offset + length };
   }
   if (major === 4) {
+    // 每个 CBOR 元素至少占 1 字节，严防伪造 0xffffffff 长度引发 42.9 亿次死循环 DoS
+    if (length > bytes.length - offset) throw new Error("CBOR array length exceeds remaining bytes");
     const arr = [];
     for (let i = 0; i < length; i++) {
-      const item = decodeCborValue(bytes, offset);
+      const item = decodeCborValue(bytes, offset, curDepth + 1);
       arr.push(item.value);
       offset = item.next;
     }
     return { value: arr, next: offset };
   }
   if (major === 5) {
+    if (length * 2 > bytes.length - offset) throw new Error("CBOR map length exceeds remaining bytes");
     const map = {};
     for (let i = 0; i < length; i++) {
-      const k = decodeCborValue(bytes, offset);
+      const k = decodeCborValue(bytes, offset, curDepth + 1);
       offset = k.next;
-      const v = decodeCborValue(bytes, offset);
+      const v = decodeCborValue(bytes, offset, curDepth + 1);
       offset = v.next;
       map[String(k.value)] = v.value;
     }
     return { value: map, next: offset };
+  }
+  if (major === 7) {
+    if (additional === 20) return { value: false, next: offset };
+    if (additional === 21) return { value: true, next: offset };
+    if (additional === 22 || additional === 23) return { value: null, next: offset };
   }
   return { value: null, next: offset };
 }
@@ -780,6 +1101,7 @@ function parseAuthenticatorData(authDataBytes) {
   if (!authDataBytes || authDataBytes.length < 37) {
     return null;
   }
+  const rpIdHash = authDataBytes.slice(0, 32);
   const flags = authDataBytes[32];
   const userPresent = (flags & 0x01) !== 0;
   const userVerified = (flags & 0x04) !== 0;
@@ -809,6 +1131,7 @@ function parseAuthenticatorData(authDataBytes) {
   }
 
   return {
+    rpIdHash,
     flags,
     userPresent,
     userVerified,
@@ -822,14 +1145,18 @@ function parseAuthenticatorData(authDataBytes) {
 
 function parseAttestationObject(attestationObjectB64Url) {
   const raw = base64UrlDecodeToBytes(attestationObjectB64Url);
-  if (!raw.length) return null;
-  const decoded = decodeCborValue(raw, 0);
-  if (!decoded || !decoded.value || typeof decoded.value !== "object") {
+  if (!raw.length || raw.length > MAX_CBOR_INPUT_BYTES) return null;
+  try {
+    const decoded = decodeCborValue(raw, 0, 0);
+    if (!decoded || !decoded.value || typeof decoded.value !== "object") {
+      return null;
+    }
+    const authData = decoded.value.authData;
+    if (!Array.isArray(authData)) return null;
+    return parseAuthenticatorData(authData);
+  } catch (_) {
     return null;
   }
-  const authData = decoded.value.authData;
-  if (!Array.isArray(authData)) return null;
-  return parseAuthenticatorData(authData);
 }
 
 function resolveProviderName(aaguid, userAgent) {
@@ -847,9 +1174,15 @@ function resolveProviderName(aaguid, userAgent) {
 
 module.exports = {
   AAGUID_PROVIDERS,
+  jsonError,
+  readBody,
+  requireAdmin,
+  findFirstOrNull,
+  trackBoundedStoreEntry,
   utf8ToBytes,
   bytesToUtf8,
   bytesToBase64,
+  base64EncodeUtf8,
   base64UrlEncodeBytes,
   base64UrlEncodeUtf8,
   base64UrlDecodeToBytes,
@@ -857,15 +1190,19 @@ module.exports = {
   bytesToBase32,
   base32ToBytes,
   sha1Bytes,
+  sha256Bytes,
   hmacSha1Bytes,
   generateTotpCode,
   verifyTotpCode,
   generateTotpSecretFromRandomString,
   constantTimeEqual,
+  constantTimeEqualBytes,
   parseHttpUrl,
   validateSafeUrl,
   resolveRelativeUrl,
+  decodeHtmlEntities,
   extractHtmlMeta,
+  decodeCborValue,
   parseAuthenticatorData,
   parseAttestationObject,
   resolveProviderName,

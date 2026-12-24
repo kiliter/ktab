@@ -98,7 +98,7 @@ pnpm --dir /Volumes/Extend/ktab run build:ext
 
 ### 4. 未配置与离线兜底浮层
 
-- 本地开发默认提示与快捷按钮统一指向 **`http://localhost:5178`**（严禁使用 `5173` / `5174`）及 `http://127.0.0.1:8090`。
+- 本地开发默认提示与快捷按钮统一指向 **`http://localhost:5178`**（严禁使用 `5173` / `5174`）及 **`http://localhost:8090`**（避免使用 `127.0.0.1:8090` 触发浏览器 WebAuthn `This is an invalid domain.` 限制）。
 - 若尚未配置 `webAppUrl`，直接展示浅色光学玻璃配置卡片。
 - 若已配置地址，启动双阶段看门狗并在 `pagehide` 时通过 `clearWatchdogs()` 清理：
   - `2.4s` 未收到 `KTAB_READY`：右下角显示轻量的 `配置 ktab 地址` 浮标。
@@ -167,7 +167,7 @@ sequenceDiagram
 
 `captureFaviconL2()` 按以下优先级执行：
 
-1. **可选内网带 Cookie 抓取（`L2 内网抓包`）**：仅当调用方传入 `allowHostFetch: true` 且 `chrome.permissions.contains({ origins: [origin/*] })` 为 `true` 时，以 `credentials: 'include'` 请求目标页 HTML（5s 超时、截断前 `120KB`），使用 `@ktab/shared` 单遍 `decodeHtmlEntities` 提取 `<title>`，按优先级 `apple-touch-icon (100) > icon (60) > mask-icon (40)` 加权尺寸分提取最佳图标并带 Cookie 下载。
+1. **可选内网带 Cookie 抓取（`L2 内网抓包`）**：仅当调用方传入 `allowHostFetch: true` 且 `chrome.permissions.contains({ origins: [origin/*] })` 为 `true` 时，以 `credentials: 'include'` 流式读取目标页 HTML，**一旦读到 `</head>` 或满 `96KB` 立即 `reader.cancel()` 中止后续响应体下载**，直接调用 `@ktab/shared` 的 `extractHtmlMeta()` 提取 `<title>`/`og:title` 与最高分 Favicon 并带 Cookie 下载。
 2. **Chrome 本地缓存（`L2 扩展缓存`）**：零网络开销请求 `chrome-extension://<id>/_favicon/?pageUrl=...&size=64`，直接命中浏览器本地已访问站点的图标库（含内网/SSO 页面）。
 3. **活动标签页兜底**：若传入 `tab.favIconUrl` 且为 `http(s)`，作为第三级回退。
 4. **WebP 压缩（`<=128px`）**：优先使用 `createImageBitmap` + `OffscreenCanvas`（Service Worker 与 DOM 通用）缩放至 `<=128px` 并输出 `image/webp`（quality `0.86`）；DOM 场景回退至 `<canvas>`；SVG 或无法位图解码的极简图标原样转 DataURL 兜底。
@@ -177,6 +177,6 @@ sequenceDiagram
 - **右键菜单**：`chrome.runtime.onInstalled` 注册 `收藏到 ktab`（支持 `page` 与 `link` 上下文）。若尚未同步登录态，自动打开 `newtab.html` 引导单次登录；已同步则抓取图标并直传 PocketBase，使用 `flashBadge()` 闪烁绿标 `OK` 或红标 `!`。
   - **定时器防覆盖**：`flashBadge()` 通过 `badgeClearTimers: Map<string, ReturnType<typeof setTimeout>>` 按 `tabId`（或 `__global__`）管理清理定时器，连续多次收藏时先 `clearTimeout` 旧定时器，避免前一次的 2.6s 定时器提前抹掉最新状态徽章。
 - **Popup 弹窗**：
-  - 打开即并行执行：`readExtensionState()`、`chrome.tabs.query({ active: true, currentWindow: true })`，随后并行执行 `captureFaviconL2()` 与 `fetchPocketBaseGroups()`（使用合法 PocketBase 过滤语句 `deleted_at_ms <= 0` 与 `sort=sort_order,created`，在线时刷新远端最新分组并回写缓存）。
+  - 打开即从本地缓存瞬时渲染分组列表，并将 `captureFaviconL2()` 与 `fetchPocketBaseGroups()` 解耦为独立异步流水线（远端拉取分组慢时绝不阻塞图标预览，图标抓取慢时也绝不阻塞分组切换与提交）。
   - 支持编辑标题、选择分组（自动记住 `lastGroupId`）、填写可选环境标签与 6 色系（`ProjectEnvTone`）。
-- **PocketBase 记录格式**：`createPocketBaseBookmark()` 使用 `@ktab/shared` 的 `generatePbId()` 生成 15 位 `[a-z0-9]{15}` ID，复用 `deriveFallbackLetters()` / `formatShortHost()`，并对 `title`（`<=200`）、`subtitle`（`<=240`）、`url`（`<=2048`）、`icon_value`（`<=260_000`）做字段长度兜底，通过 `multipart/form-data`（含 `icon_file` WebP 二进制文件）`POST /api/collections/bookmarks/records`，服务端通过 SSE 毫秒级推送至所有在线设备。
+- **PocketBase 记录格式**：`createPocketBaseBookmark()` 全面复用 `@ktab/shared` 的 `generatePbId()`、`midpointOrder()`（基于当前组末尾 `sort_order` 追加，不再混用 `Date.now()` 毫秒级大整数）、`deriveDeterministicBadge()`、`formatShortHost()` 与 `PB_FIELD_LIMITS`；若新账号尚无任何分组则自动创建合法 15 位 ID 的默认分组「常用工作台」（绝不写入伪 ID `'default'`）；当已作为二进制 `icon_file` 上传 WebP 图标时，`icon_value` 置空以避免单条记录双份冗余存储 Base64 字符串。

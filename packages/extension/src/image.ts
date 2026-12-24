@@ -1,4 +1,4 @@
-import { decodeHtmlEntities } from '@ktab/shared';
+import { extractHtmlMeta } from '@ktab/shared';
 import { isHttpUrl, toErrorMessage } from './storage.js';
 
 export interface CapturedFaviconResult {
@@ -9,6 +9,8 @@ export interface CapturedFaviconResult {
   sourceTag: 'L2 扩展缓存' | 'L2 内网抓包' | 'L4 首字徽章';
   error?: string;
 }
+
+const MAX_HTML_SNIPPET_BYTES = 120_000;
 
 function buildChromeFaviconUrl(pageUrl: string, size = 64): string {
   const url = new URL(chrome.runtime.getURL('/_favicon/'));
@@ -33,20 +35,55 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 /**
+ * Streams up to `maxBytes` of HTML and cancels immediately once `</head>` is reached,
+ * avoiding buffering multi-MB intranet HTML responses in the MV3 Service Worker.
+ */
+async function readHtmlHeadStream(res: Response, maxBytes = MAX_HTML_SNIPPET_BYTES): Promise<string> {
+  if (!res.body) {
+    return (await res.text()).slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let html = '';
+
+  try {
+    while (received < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      received += value.byteLength;
+      html += decoder.decode(value, { stream: true });
+      if (/<\/head\s*>/i.test(html)) {
+        await reader.cancel();
+        break;
+      }
+    }
+    html += decoder.decode();
+    return html.slice(0, maxBytes);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
  * Compress an image Blob to WebP (<= maxSize px square) using OffscreenCanvas
- * (compatible with MV3 Service Worker & DOM contexts). Falls back safely if
- * decoding or WebP encoding is unavailable (e.g. SVG).
+ * (compatible with MV3 Service Worker & DOM contexts). Skips FileReader Base64 encoding
+ * when `encodeDataUrl` is false (e.g. direct multipart file upload from context menu).
  */
 async function compressBlobToWebp(
   inputBlob: Blob,
   maxSize = 128,
   quality = 0.86,
-): Promise<{ blob: Blob; dataUrl: string }> {
+  encodeDataUrl = true
+): Promise<{ blob: Blob; dataUrl?: string }> {
   if (!inputBlob || inputBlob.size === 0) {
     throw new Error('Empty image blob');
   }
 
-  // Keep tiny crisp SVGs directly if bitmap decoding isn't desirable, or attempt OffscreenCanvas
   const isSvg = inputBlob.type === 'image/svg+xml';
 
   if (!isSvg && typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function') {
@@ -68,7 +105,7 @@ async function compressBlobToWebp(
           ctx.drawImage(bitmap, 0, 0, targetW, targetH);
 
           const webpBlob = await canvas.convertToBlob({ type: 'image/webp', quality });
-          const dataUrl = await blobToDataUrl(webpBlob);
+          const dataUrl = encodeDataUrl ? await blobToDataUrl(webpBlob) : undefined;
           return { blob: webpBlob, dataUrl };
         }
       } finally {
@@ -79,7 +116,6 @@ async function compressBlobToWebp(
     }
   }
 
-  // DOM fallback (popup / newtab) if OffscreenCanvas wasn't available
   if (!isSvg && typeof document !== 'undefined' && typeof Image !== 'undefined') {
     try {
       const rawUrl = URL.createObjectURL(inputBlob);
@@ -104,10 +140,10 @@ async function compressBlobToWebp(
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, 0, 0, targetW, targetH);
           const webpBlob = await new Promise<Blob | null>((resolve) =>
-            canvas.toBlob((b) => resolve(b), 'image/webp', quality),
+            canvas.toBlob((b) => resolve(b), 'image/webp', quality)
           );
           if (webpBlob) {
-            const dataUrl = await blobToDataUrl(webpBlob);
+            const dataUrl = encodeDataUrl ? await blobToDataUrl(webpBlob) : undefined;
             return { blob: webpBlob, dataUrl };
           }
         }
@@ -119,73 +155,15 @@ async function compressBlobToWebp(
     }
   }
 
-  const dataUrl = await blobToDataUrl(inputBlob);
+  const dataUrl = encodeDataUrl ? await blobToDataUrl(inputBlob) : undefined;
   return { blob: inputBlob, dataUrl };
 }
 
-function extractTitleFromHtml(html: string): string | undefined {
-  const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  if (!match?.[1]) return undefined;
-  const cleaned = decodeHtmlEntities(match[1]);
-  return cleaned || undefined;
-}
-
-function extractBestIconUrlFromHtml(html: string, baseUrl: string): string | undefined {
-  const linkRegex = /<link\b[^>]*>/gi;
-  const candidates: Array<{ href: string; score: number }> = [];
-  let match: RegExpExecArray | null;
-
-  while ((match = linkRegex.exec(html)) !== null) {
-    const tag = match[0];
-    const relMatch = tag.match(/\brel\s*=\s*["']([^"']+)["']/i);
-    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
-    if (!relMatch || !hrefMatch) continue;
-
-    const rel = relMatch[1].toLowerCase();
-    const href = hrefMatch[1].trim();
-    if (!href) continue;
-
-    let score = 0;
-    if (rel.includes('apple-touch-icon')) score = 100;
-    else if (rel.includes('icon')) score = 60;
-    else if (rel.includes('mask-icon')) score = 40;
-    else continue;
-
-    const sizesMatch = tag.match(/\bsizes\s*=\s*["'](\d+)x\d+["']/i);
-    if (sizesMatch) {
-      const dim = Number(sizesMatch[1]);
-      if (dim >= 64 && dim <= 256) score += 25;
-      else if (dim >= 32) score += 10;
-    }
-    if (href.endsWith('.svg') || href.endsWith('.png') || href.endsWith('.webp')) {
-      score += 8;
-    }
-
-    try {
-      const resolved = new URL(href, baseUrl).toString();
-      candidates.push({ href: resolved, score });
-    } catch {
-      // Ignore malformed URLs
-    }
-  }
-
-  candidates.sort((a, b) => b.score - a.score);
-  if (candidates.length > 0) return candidates[0].href;
-
-  try {
-    return new URL('/favicon.ico', baseUrl).toString();
-  } catch {
-    return undefined;
-  }
-}
-
 async function fetchImageBlob(url: string, includeCredentials: boolean): Promise<Blob | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(url, {
       credentials: includeCredentials ? 'include' : 'omit',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
     const blob = await res.blob();
@@ -196,8 +174,6 @@ async function fetchImageBlob(url: string, includeCredentials: boolean): Promise
     return blob;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -211,10 +187,10 @@ async function hasHostPermissionForUrl(pageUrl: string): Promise<boolean> {
 }
 
 /**
- * L2 Favicon capture pipeline:
- * 1. Chrome built-in `/_favicon/?pageUrl=...&size=64` (zero network, reads Chrome's local favicon DB).
- * 2. Direct `tab.favIconUrl` if provided.
- * 3. Optional `<all_urls>` host-permission cookie-bearing fetch for intranet/SSO pages to grab `<title>` & high-res favicon.
+ * L2 Favicon capture pipeline (reuses @ktab/shared `extractHtmlMeta`):
+ * 1. Optional `<all_urls>` cookie-bearing intranet fetch (streams up to `</head>`).
+ * 2. Chrome built-in `/_favicon/?pageUrl=...&size=64` (zero network).
+ * 3. Direct `tab.favIconUrl` fallback.
  */
 export async function captureFaviconL2(
   pageUrl: string,
@@ -223,10 +199,12 @@ export async function captureFaviconL2(
     maxSize?: number;
     fallbackFavIconUrl?: string;
     allowHostFetch?: boolean;
-  } = {},
+    encodeDataUrl?: boolean;
+  } = {}
 ): Promise<CapturedFaviconResult> {
   const size = options.size ?? 64;
   const maxSize = options.maxSize ?? 128;
+  const encodeDataUrl = options.encodeDataUrl ?? true;
 
   if (!isHttpUrl(pageUrl)) {
     return { ok: false, sourceTag: 'L4 首字徽章', error: '仅支持 http/https 页面' };
@@ -236,23 +214,20 @@ export async function captureFaviconL2(
   let capturedBlob: Blob | null = null;
   let sourceTag: 'L2 扩展缓存' | 'L2 内网抓包' = 'L2 扩展缓存';
 
-  // Step 1: Optional intranet/SSO cookie-bearing fetch when requested and permitted
   if (options.allowHostFetch && (await hasHostPermissionForUrl(pageUrl))) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     try {
       const pageRes = await fetch(pageUrl, {
         credentials: 'include',
-        signal: controller.signal,
+        signal: AbortSignal.timeout(5000),
       });
       if (pageRes.ok) {
         const contentType = pageRes.headers.get('content-type') || '';
-        if (contentType.includes('text/html')) {
-          const html = (await pageRes.text()).slice(0, 120_000);
-          capturedTitle = extractTitleFromHtml(html);
-          const iconHref = extractBestIconUrlFromHtml(html, pageRes.url || pageUrl);
-          if (iconHref) {
-            const iconBlob = await fetchImageBlob(iconHref, true);
+        if (contentType.includes('text/html') || contentType.includes('application/xhtml')) {
+          const html = await readHtmlHeadStream(pageRes);
+          const meta = extractHtmlMeta(html, pageRes.url || pageUrl);
+          if (meta.title) capturedTitle = meta.title;
+          if (meta.iconUrl) {
+            const iconBlob = await fetchImageBlob(meta.iconUrl, true);
             if (iconBlob) {
               capturedBlob = iconBlob;
               sourceTag = 'L2 内网抓包';
@@ -261,13 +236,10 @@ export async function captureFaviconL2(
         }
       }
     } catch {
-      // Ignore intranet fetch failure and fall back to Chrome /_favicon/
-    } finally {
-      clearTimeout(timer);
+      // Fall back to Chrome /_favicon/
     }
   }
 
-  // Step 2: Chrome built-in /_favicon/ cache
   if (!capturedBlob) {
     const chromeFavUrl = buildChromeFaviconUrl(pageUrl, size);
     const favBlob = await fetchImageBlob(chromeFavUrl, false);
@@ -277,7 +249,6 @@ export async function captureFaviconL2(
     }
   }
 
-  // Step 3: Direct tab.favIconUrl fallback (when popup/context-menu passes it)
   if (!capturedBlob && options.fallbackFavIconUrl && isHttpUrl(options.fallbackFavIconUrl)) {
     const directBlob = await fetchImageBlob(options.fallbackFavIconUrl, false);
     if (directBlob) {
@@ -296,7 +267,7 @@ export async function captureFaviconL2(
   }
 
   try {
-    const compressed = await compressBlobToWebp(capturedBlob, maxSize, 0.86);
+    const compressed = await compressBlobToWebp(capturedBlob, maxSize, 0.86, encodeDataUrl);
     return {
       ok: true,
       blob: compressed.blob,

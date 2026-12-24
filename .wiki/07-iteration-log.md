@@ -11,6 +11,81 @@
 
 ---
 
+## v1.2.9 — 默认开启 WebAuthn Passkey 留空零配置自动适配模式与纯 IP 中文排障提示（2026-12-24）
+
+- **迭代目标**：将 WebAuthn `KTAB_RP_ID` / `KTAB_RP_ORIGINS` 默认升级为**留空零配置自动适配模式**（免改 `.env` 同时兼容本机 `localhost:5178` / `localhost:8090` 与任意 Lucky 反代 HTTPS 多域名），根治 `127.0.0.1` 纯 IP 报英文 `This is an invalid domain.` 及 `http://localhost:8090` 报 `未授权的 WebAuthn Origin` 的问题。
+- **核心变更**：
+  - `[server]` [`ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js)、[`.env`](../packages/server/.env)、[`.env.example`](../packages/server/.env.example) & [`README.md`](../README.md)：`KTAB_RP_ID` 与 `KTAB_RP_ORIGINS` 默认留空，按请求 `Origin` / `X-Forwarded-Host` 动态签发 `rpId` 并将精确发起 `Origin` 锁入 HMAC `challengeToken.o`（防跨端口混用）；显式配置白名单时亦支持多源动态 `rpId` 与本机 `5178/8090` 回环兼容。
+  - `[web/extension]` 新建 [`passkeyDomain.ts`](../packages/web/src/auth/passkeyDomain.ts)，更新 [`passkeyClient.ts`](../packages/web/src/auth/passkeyClient.ts) 与 [`newtab.html`](../packages/extension/public/newtab.html)：在纯 IP 访问或 `rpId` 不匹配时直接给出可操作的中文排障指引（如自动提示改用 `http://localhost:8090`），并将扩展本地 PocketBase 快捷预设由 `http://127.0.0.1:8090` 改为 `http://localhost:8090`。
+  - `[test]` [`pbHarness.mjs`](../packages/server/tests/pbHarness.mjs)、[`ktab_admin_and_auth.test.mjs`](../packages/server/tests/ktab_admin_and_auth.test.mjs) & [`web-optimizations.test.ts`](../packages/web/tests/web-optimizations.test.ts)：补齐 Goja `$security.equal` 真实 HMAC 校验，新增 `5178 + 8090` 双端口共享 `localhost` RP ID、混合多源动态 `rpId`、纯生产环境严格阻断回环以及前端纯 IP/`SecurityError` 中文转换单测。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **74/74** 通过：`shared` 38 + `server` 20 + `web` 16）、`pnpm run build`（`shared` / `web` / `extension` 0 错误）、`@ktab/cf-worker` `tsc --noEmit` 0 错误。
+  - 容器与接口实测：热重建本机 `ktab-pocketbase`（`127.0.0.1:8090`），实测携带 `Origin: http://localhost:8090` 调用 `/api/ktab/auth/passkey/options` 与 `/api/ktab/auth/passkey/login`，成功签发 `rpId: "localhost"` 并通过 Origin 白名单校验。
+- **关联文档更新**：[`.wiki/README.md`](./README.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`04-extension-and-bridge.md`](./04-extension-and-bridge.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-34`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
+## v1.2.8 — 一体化生产 Docker 镜像、免 `docker.sock` 容器内守护在线热更新（含 `GITHUB_PROXY` 与自动回滚）及前端静态缓存更新提示（2026-12-24）
+
+- **迭代目标**：构建前后端一体化多阶段单容器生产 Docker 镜像（`ghcr.io/kiliter/ktab`），借鉴 MoviePilot V3 落地免挂载 `/var/run/docker.sock` 的设置中心在线 OTA 热更新与一键回滚体系（内置 `GITHUB_PROXY` 国内加速、SHA-256 强校验、SQLite 自动备份与 8 秒健康自检失败自动回滚），并新增零轮询压力的前端静态资源缓存滞后四重检测与悬浮「立即刷新」胶囊。
+- **核心变更**：
+  - `[docker/supervisor/ci]` 新建根 [`Dockerfile`](../Dockerfile)、[`docker-compose.yml`](../docker-compose.yml)、[`.dockerignore`](../.dockerignore)、[`packages/server/entrypoint.sh`](../packages/server/entrypoint.sh)、[`scripts/write-version-json.mjs`](../scripts/write-version-json.mjs)、[`scripts/pack-ota-release.mjs`](../scripts/pack-ota-release.mjs) 与 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，更新 [`packages/server/Dockerfile`](../packages/server/Dockerfile)、[`packages/server/docker-compose.yml`](../packages/server/docker-compose.yml) 与 [`.env.example`](../packages/server/.env.example)：
+    - 三阶段构建固化 `/pb/defaults/{pb_public,pb_hooks,pb_migrations,version.json}`，仅需挂载 `./pb_data:/pb/pb_data` 单目录即可完整持久化业务数据与 OTA 热更新包；
+    - `entrypoint.sh` 作为 PID 1 轻量守护器支持信号优雅转发、`镜像版本 vs OTA 版本` 防降级比对、`pending.json` 原地热切换与 8 秒 `/api/health` 失败自动回滚；`release.yml` 在推送 `v*` 标签时自动发布 `linux/amd64` + `linux/arm64` GHCR 镜像及纯 POSIX USTAR `ktab-ota-v*.tar.gz` + `.sha256` Release 资产。
+  - `[server/ota]` 新建 [`1700000003_system_update.js`](../packages/server/pb_migrations/1700000003_system_update.js) 与 [`ktab_update.js`](../packages/server/pb_hooks/ktab_update.js)，更新 [`main.pb.js`](../packages/server/pb_hooks/main.pb.js)：
+    - 提供管理员专属 `/api/ktab/admin/update/{status,config,check,apply,rollback}` 与 6 小时静默定时检测 `ktab_update_auto_check`（默认仓库 `kiliter/ktab`）；
+    - 实现 `GITHUB_PROXY` 加速与 `api.github.com` 403 限流时的 `/releases/latest` 重定向兜底、逐跳防 SSRF 下载（302 跳转 CDN 自动剥离 `Authorization` 头）、强制 SHA-256 校验、Tar-Slip/符号链接安全拦截、切换前 `$app.createBackup()` 自动备份及 `/version.json` 严格 `no-store` 响应头。
+  - `[web/update-ui & cache-refresh]` 新建 [`updateClient.ts`](../packages/web/src/auth/updateClient.ts)、[`UpdateTab.tsx`](../packages/web/src/components/settings/UpdateTab.tsx)、[`staticCacheRefresh.ts`](../packages/web/src/utils/staticCacheRefresh.ts)、[`useStaticAssetUpdatePrompt.ts`](../packages/web/src/hooks/useStaticAssetUpdatePrompt.ts) 与 [`AssetUpdateBanner.tsx`](../packages/web/src/components/AssetUpdateBanner.tsx)，更新 [`SettingsModal.tsx`](../packages/web/src/components/SettingsModal.tsx)、[`TopDock.tsx`](../packages/web/src/components/TopDock.tsx)、[`App.tsx`](../packages/web/src/App.tsx)、[`vite.config.ts`](../packages/web/vite.config.ts) 与 [`sw.js`](../packages/web/public/sw.js)：
+    - 设置中心新增「系统更新」Tab，支持在线检测、查看 Changelog、配置 `GITHUB_PROXY`/`GITHUB_TOKEN`/发布通道、二次确认一键热升级/回滚、`bootId` 进程轮换探测与升级历史；顶栏与侧栏提供零无限动画的静态香槟金新版本提示；
+    - 新增四重静态资源缓存更新检测（编译版本与 `/version.json` 指纹对账、`visibilitychange` 60s 节流复核、`vite:preloadError` 懒加载分包失效拦截、SW 更新与跨标签 `BroadcastChannel` 广播），检测到缓存滞后立即弹出悬浮「立即刷新」胶囊一键清空 `CacheStorage` 并重载最新界面。
+  - `[test]` 新建 [`ktab_update.test.mjs`](../packages/server/tests/ktab_update.test.mjs)，增强 [`pbHarness.mjs`](../packages/server/tests/pbHarness.mjs)、[`web-optimizations.test.ts`](../packages/web/tests/web-optimizations.test.ts) 与 [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：覆盖 Goja 权限位强校验、SSRF 拦截、CDN 鉴权头剥离、SHA-256/Tar-Slip 防护、`entrypoint.sh` 真实进程热升级与崩溃自动回滚集成测试，以及 `detectStaticAssetSkew` 零误报测试。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **72/72** 通过：`shared` 38 + `server` 19 + `web` 15）、`pnpm run build`（`shared` / `web` / `extension` 0 错误）、`pnpm run pack:ota` 归档与解压校验通过、`@ktab/cf-worker` `tsc --noEmit` 0 错误。
+- **关联文档更新**：[`README.md`](../README.md)、[`.wiki/README.md`](./README.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-33`）、[`06-adr-decisions.md`](./06-adr-decisions.md)（`ADR-012`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
+## v1.2.7 — 新增悬浮晶透香槟金底部 Dock 栏（右键固定/拖拽入栏/高斯波浪动效）并恢复多环境浮层节点同款 3D 悬停流光（2026-12-24）
+
+- **迭代目标**：新增跨空间分组常驻的底部悬浮晶透香槟金 `BottomDock`（支持节点右键菜单固定/移除、直接拖拽卡片入栏、纯 GPU 高斯鱼眼放大波浪与 2x Retina 粒子星爆动效），并完整恢复 `EnvHudPopover` 鼠标悬停时与快捷节点一致的 3D 物理倾斜、游标径向聚光、对角香槟金扫光与防圆角裁切的四角金线扩张特效。
+- **核心变更**：
+  - `[shared/web]` [`schema.ts`](../packages/shared/src/schema.ts)、[`seedData.ts`](../packages/web/src/data/seedData.ts)、[`useGroupWallpaperActions.ts`](../packages/web/src/hooks/actions/useGroupWallpaperActions.ts)、[`useBackupActions.ts`](../packages/web/src/hooks/actions/useBackupActions.ts) & [`GeneralTab.tsx`](../packages/web/src/components/settings/GeneralTab.tsx)：在 `AppearanceConfig` 中扩展 `dockBookmarkIds?: string[]`（零数据库迁移随 `user_settings` 自动多端云同步与 JSON 备份重映射），提供 `handlePinToDock`、`handleUnpinFromDock`、`handleMoveDockItem` 及设置中心显隐开关。
+  - `[web/dock-fx]` 新建 [`BottomDock.tsx`](../packages/web/src/components/BottomDock.tsx)，更新 [`GoldParticleCanvas.tsx`](../packages/web/src/components/GoldParticleCanvas.tsx)、[`ContextMenu.tsx`](../packages/web/src/components/ContextMenu.tsx)、[`App.tsx`](../packages/web/src/App.tsx) & [`index.css`](../packages/web/src/index.css)：
+    - 实现纯 GPU `translate3d + scale + rotateX/Y` 高斯鱼眼放大波浪与邻位自然推开（0 Flexbox 宽高重排、0 React `setState`）、`--dock-mx`/`--dock-my` 24K 游标流光边框、悬停流动菱格暗纹、入栏 3D 弹簧跃入 + 金色冲击波环 + `emitGoldStarburst` 2x Retina 粒子爆发、点击双跳弹性启动以及向上弹出的多环境 `EnvHudPopover`；
+    - 网格卡片右键菜单新增「固定到底部 Dock 栏 / 从底部 Dock 栏移除」，Dock 图标右键菜单支持打开主地址、直达多环境、切换到所属空间分组、左移/右移排序与从 Dock 移除，同时支持从网格直接拖拽卡片投放到 Dock（`pointerWithin` 精确磁吸投放区）。
+  - `[web/env-hud]` [`EnvHudPopover.tsx`](../packages/web/src/components/EnvHudPopover.tsx)、[`ShortcutCard.tsx`](../packages/web/src/components/ShortcutCard.tsx)、[`BottomDock.tsx`](../packages/web/src/components/BottomDock.tsx) & [`index.css`](../packages/web/src/index.css)：恢复 `.env-hud-surface` 120fps `rAF` 3D 悬停倾斜与抬升（`data-tracking="true"` 消除跟手过渡粘滞）、游标径向聚光高光、`.tile-hover-sheen` 对角香槟金扫光光刃；将裁剪层下沉至 `.env-hud-clip`，为 `EnvHudPopover` 四周外框（及悬停/展开态 `BottomDock`）升级无裁切双束追光 18K/24K 烫金流光边框（`conic-gradient(from var(--prism-angle))` + `prism-spin`）；重做动态精确长度 `tetherLength` 双端锚点烫金脉冲连接线（`.env-tether-pulse-up/down`），并在展开多环境浮层期间保持对应 Dock 图标高亮微抬，实现零断层衔接。
+  - `[web/tile-layout]` [`ShortcutCard.tsx`](../packages/web/src/components/ShortcutCard.tsx)、[`BookmarkIcon.tsx`](../packages/web/src/components/BookmarkIcon.tsx)、[`App.tsx`](../packages/web/src/App.tsx) & [`index.css`](../packages/web/src/index.css)：将工作台宽大留白卡片收紧为与 Dock 同系紧致图标方砖（`58×58px` / 紧凑 `50×50px` 圆角晶透烫金底座包裹 `34px` 图标，四边均匀 `12px` 窄边框，标题独立居中置于方砖下方），保留四角 `┌ ┐ └ ┘` 直折角金线、流动菱格、3D 悬停倾斜与对角扫光。
+  - `[test]` [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：新增 `BottomDock` 高斯动效/粒子联动、右键菜单固定/移除文案以及 `EnvHudPopover` 3D 倾斜、四边流光与脉冲连接线防回归单测。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **64/64** 通过：`shared` 38 + `server` 13 + `web` 13）、`pnpm run build`（`shared` / `web` / `extension` 0 错误），并同步更新 `pb_public/`。
+- **关联文档更新**：[`README.md`](./README.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-30`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
+## v1.2.6 — 全仓多智能体深度性能压降（零特效损失）、巨石模块解耦、跨包代码复用与安全加固（2026-12-24）
+
+- **迭代目标**：通过 3 路专项审查智能体（渲染与动效管线、前端架构与组件复用、跨包契约/扩展/服务端安全）并行全面体检，在 **100% 保留全部炫酷特效与动画品质**（2x Retina 香槟金丝带/光标尖端星晕/磁吸金尘/双环点击星爆/切组流星、卡片 120fps 3D 倾斜与 24K 金箔高光、悬停无缝流动菱格与对角扫光、3D 方向波浪入场、壁纸琥珀光刃、搜索框聚焦旋转棱镜、日历平滑折叠）的前提下大幅压降 CPU/GPU/GC/I/O 压力，拆解巨石代码、抽离跨包通用模块并消除安全与同步隐患。
+- **核心变更**：
+  - `[web/fx-perf]` 零特效损失渲染管线减压：
+    - [`GoldParticleCanvas.tsx`](../packages/web/src/components/GoldParticleCanvas.tsx)：坚守 2x Retina DPR 与逻辑像素 1:1 锁定；预烘焙 2x 光标星晕离屏精灵（消除每帧 `createRadialGradient`）、改用静态 RGB + `ctx.globalAlpha`（消除每帧 200+ 次临时 RGBA 字符串分配）、引入定长预分配对象池 `trailPool`/`sparkPool`/`ripplePool`（Swap-and-Pop 零运行时 GC）、无三角函数内联星芒/菱形绘制、脏包围盒 `clearRect`，以及空闲态 30fps `dt` 归一化降频 + 鼠标交互/切组 0ms 瞬时唤醒 120fps。
+    - [`HeroClock.tsx`](../packages/web/src/components/HeroClock.tsx)、[`DaylightCanvas.tsx`](../packages/web/src/components/DaylightCanvas.tsx)、[`LiquidPrismCanvas.tsx`](../packages/web/src/components/LiquidPrismCanvas.tsx)、[`wallpaperTone.ts`](../packages/web/src/utils/wallpaperTone.ts)、[`calendarData.ts`](../packages/web/src/data/calendarData.ts) & [`index.css`](../packages/web/src/index.css)：秒数进度条由主线程 Layout+Paint `width` 过渡升级为纯 GPU `transform: scaleX(...)` + 后台暂停；壁纸池自定义 `React.memo` 比较器并仅对激活/过渡图层动态挂 `willChange`，`LiquidPrismCanvas` 改为 `React.lazy` 按需加载并缓存渐变与聚光精灵；壁纸色调支持持久化预种、请求去重与单 `32×18` 画布复用（消除二次 `Image` 解码）；农历 `Intl.DateTimeFormat` 增加有界 `lunarCache`（消除首屏 ~142 次重复调用）；`.hud-corners` 悬停改为纯 GPU `opacity` + `scale`，`.tech-tile[data-tracking="true"]` 消除 3D 跟手倾斜时的 CSS transition 拖拽滞后。
+  - `[shared/reuse]` 跨包纯 ES2022 通用底座扩充（[`packages/shared/src/`](../packages/shared/src/)）：
+    - 新增 [`encoding.ts`](../packages/shared/src/encoding.ts)（查表法 Base64/Base64URL 与 DataURL 解析）、[`net.ts`](../packages/shared/src/net.ts)（纯正则 HTTP URL 解析、混淆 IPv4 + Tailscale `100.64.0.0/10` 识别、RFC 4291 `2000::/3` Global Unicast 8×16-bit IPv6 SSRF 校验、`resolveRelativeHttpUrl` 伪协议拦截）、[`html-meta.ts`](../packages/shared/src/html-meta.ts)（`</head>` 提前截断、属性顺序无关 Title/OG Title 与 Favicon 评分器），并加固 [`url.ts`](../packages/shared/src/url.ts)（`normalizeHttpUrl` 阻断 `javascript:`/`data:`/`file:`，`PB_FIELD_LIMITS` 与 `deriveDeterministicBadge`）。
+  - `[web/architecture]` 巨石拆解、按需分包、存储 I/O 与业务缺陷修复：
+    - 抽出 [`ktabHttpClient.ts`](../packages/web/src/api/ktabHttpClient.ts)、[`browserIo.ts`](../packages/web/src/utils/browserIo.ts)、[`qrCodeSvg.ts`](../packages/web/src/utils/qrCodeSvg.ts)（零依赖 ISO/IEC 18004 真实可扫 TOTP 二维码矢量编码器，修复原设置页假装饰格问题）、[`useTimeoutRef.ts`](../packages/web/src/hooks/useTimeoutRef.ts)、[`useDismissibleLayer.ts`](../packages/web/src/hooks/useDismissibleLayer.ts)；
+    - 将 824 行鉴权客户端拆分为 [`src/auth/{sessionClient,passkeyClient,totpClient,adminUsersClient}.ts`](../packages/web/src/auth/)；将 770 行工作台动作拆分为 [`src/hooks/actions/{useBookmarkActions,useGroupWallpaperActions,useBackupActions}.ts`](../packages/web/src/hooks/actions/)（全量 `useCallback` 稳定引用、批量收藏 `O(N+M)` 合并、JSON 导入 15 位 PB ID 归一化与 Outbox 入队）；拆出 [`AuthCardLayout.tsx`](../packages/web/src/components/auth/AuthCardLayout.tsx)、[`src/components/shortcut/{ShortcutCatalogGrid,ShortcutCustomForm}.tsx`](../packages/web/src/components/shortcut/) 与 [`src/components/settings/account/{PasskeySection,TotpSection,AdminUsersSection}.tsx`](../packages/web/src/components/settings/account/)；
+    - [`App.tsx`](../packages/web/src/App.tsx) 对 `SettingsModal`、`ShortcutModal`、`QuickCaptureModal`、`AuthPage`、`SetupWizardPage` 实施 `React.lazy` 分包 + 按钮悬停预取（主包 `index-*.js` 缩减 **~100 kB**），并 `useMemo` 化 `visibleBookmarkIds` 根治全网格卡片无效重渲染；
+    - [`localDb.ts`](../packages/web/src/db/localDb.ts) & [`useWorkspacePersistence.ts`](../packages/web/src/hooks/useWorkspacePersistence.ts) 实现 `DirtyStoreFlags` 按脏表增量写 IndexedDB；[`types.ts`](../packages/web/src/types.ts) `OutboxPayloadMap` 彻底清零 19 处 `as unknown as` 断言；[`brandIcons.ts`](../packages/web/src/data/brandIcons.ts) 建立 O(1) 索引与词边界相关性打分（根治 `chatgpt.com`/`baidu.com`/`npmjs.com`/`:8080`/`Claude AI` 误匹配）；[`QuickCaptureModal.tsx`](../packages/web/src/components/QuickCaptureModal.tsx) 统一走单次 4 级瀑布流（保留 L1 品牌图标且并发上限提至 4）。
+  - `[extension/server/cf-worker]` 扩展、服务端 Goja Hooks 与 CF Worker 协同优化与安全加固：
+    - [`packages/extension/src/`](../packages/extension/src/)：全面复用 `@ktab/shared`，书签排序改用 `midpointOrder()`、无分组时自动建合法 15 位默认组、已上传 `icon_file` 时不再双写 Base64 `icon_value`、Popup 图标预览与分组拉取解耦非阻塞、内网 HTML 抓取在 `</head>` 提前中止流、`newtab.ts` 增加会话指纹去重写盘。
+    - [`packages/server/pb_hooks/`](../packages/server/pb_hooks/) & [`packages/cf-worker/`](../packages/cf-worker/)：`ktab_lib.js` 升级 O(1) Base64 查表与分块拼接、新增纯 JS `sha256Bytes` 强校验 Passkey `rpIdHash` 与 Origin 回退、为 CBOR 数组/字典长度增加剩余字节上限防 DoS、升级 RFC 4291 `2000::/3` IPv6 SSRF 校验；`ktab_totp.js` 阻断未认证免密 6 位码暴破并增加防重放/失败限流；`ktab_meta.js` 改为逐跳手动重定向 SSRF 校验；`ktab_webdav.js` 移除 `os.readFile(data.db)` 内存炸弹回退；`main.pb.js` 为 `/api/files/*` 增加 SVG 沙箱 CSP；`cf-worker` 直接复用 `@ktab/shared` 并拦截非 `2xx` 错误页标题污染。
+- **验证与实测结果**：
+  - 单测、构建与静态检查：`pnpm test`（全仓 **63/63** 通过：`shared` 38 + `server` 13 + `web` 12）、`pnpm run build`（`shared` / `web` / `extension` 0 错误，主包缩减 ~100 kB）、全部服务端迁移/Hooks/脚本通过 `node --check`、`@ktab/cf-worker` 通过 `tsc --noEmit`、全仓 TypeScript `0` 处 `any`。
+  - 浏览器端到端实测（0 Console/Page Error）：验证首屏与工作台空闲 DOM 仅 `260` 节点（预算 `<= 620`）、`0` 个 `backdrop-filter`、`GoldParticleCanvas` 2x Retina DPR（`1528×1546` 物理像素贴合 `764×773` 逻辑视口）双环点击星爆丝滑、`HeroClock` `transform: scaleX(...)`、磁贴 `data-tracking="true"` 3D 悬停倾斜、新建分组方向波浪切换、`ShortcutModal` 应用库秒开添加、`SettingsModal` 真实 `<svg>` TOTP 二维码渲染与 `LiquidPrismCanvas` 按需挂载全部正常。
+- **关联文档更新**：[`README.md`](./README.md)、[`01-architecture-and-sync.md`](./01-architecture-and-sync.md)、[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`04-extension-and-bridge.md`](./04-extension-and-bridge.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-27`~`PIT-29`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.2.5 — 精准回退全部图标动画，保留高性能鼠标粒子特效与悬停流动网格（2026-12-24）
 
 - **迭代目标**：精准回退所有图标动画（101 枚 SVG 内嵌动图与 `.live-icon*` CSS 动效）解决滚动与渲染卡顿，同时完整保留并优化用户喜爱的鼠标指针香槟金星轨/点击星爆/切组流星粒子特效，以及卡片/日历/多环境面板的悬停背景菱格流动与扫光交互。
@@ -29,7 +104,7 @@
 
 - **迭代目标**：彻底根治「动态内容叠加 `backdrop-filter` 实时模糊 + 鼠标移动全屏粒子重绘」导致的全局滚动/交互卡顿，按用户拍板的方案 A 全面落地真·部件级原生动态 SVG 图标与全站零实时模糊高透晶面玻璃。
 - **核心变更**：
-  - `[scripts/web]` 新增 [`scripts/animate-brand-svgs.mjs`](../scripts/animate-brand-svgs.mjs)（幂等无损脚本）：为 `packages/web/public/brand-icons/` 全部 **101 枚官方彩色 SVG** 注入原生矢量 `<style data-ktab-anim="1">` 动图动画（如 Kubernetes 蓝盾内白舵轮自转、ChatGPT 绿底内白结旋转、Chrome 外环绕中心蓝核旋转、Figma 5 色块级联弹跳、Tailscale 7 节点网络波纹、Emby/Jellyfin 播放三角心跳、B 站小电视眨眼、Proxmox 橙翼律动等），零 React 额外节点、100% 保留原版色彩、支持 `prefers-reduced-motion`。
+  - `[scripts/web]` 新增 `scripts/animate-brand-svgs.mjs`（幂等无损脚本，后于 `v1.2.5` 移除）：为 `packages/web/public/brand-icons/` 全部 **101 枚官方彩色 SVG** 注入原生矢量 `<style data-ktab-anim="1">` 动图动画（如 Kubernetes 蓝盾内白舵轮自转、ChatGPT 绿底内白结旋转、Chrome 外环绕中心蓝核旋转、Figma 5 色块级联弹跳、Tailscale 7 节点网络波纹、Emby/Jellyfin 播放三角心跳、B 站小电视眨眼、Proxmox 橙翼律动等），零 React 额外节点、100% 保留原版色彩、支持 `prefers-reduced-motion`。
   - `[web]` [`index.css`](../packages/web/src/index.css) & [`ModalShell.tsx`](../packages/web/src/components/ui/ModalShell.tsx) & [`ConfirmDialog.tsx`](../packages/web/src/components/ConfirmDialog.tsx)：全面移除全站 7 处实时 `backdrop-filter: blur()`，升级为无模糊高透晶面玻璃渐变 + 镜面高光 + 四角 `1px` 细金线；移除 `<main>` 滚轮杀手 `.ktab-scroll-mask`；弹窗 116 图标网格增加 `[content-visibility:auto]` 虚拟化跳过离屏绘制。
   - `[web]` [`GoldParticleCanvas.tsx`](../packages/web/src/components/GoldParticleCanvas.tsx) & [`BookmarkIcon.tsx`](../packages/web/src/components/BookmarkIcon.tsx)：移除鼠标移动全屏重绘与常驻微尘循环，仅在点击（星芒爆裂 + 双环金波纹）和切换分组（同向流星风切）按需启动脏矩形精灵渲染，结束即停帧（0% 空闲与晃动鼠标占用）；精简 `BookmarkIcon` 移除多余叠加 DOM 节点。
   - `[test]` [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)：锁定全站 0 `backdrop-filter`、大弹窗 `.glass-modal`、无 `<main>` 滚动遮罩及旗舰 SVG 均携带原生 `data-ktab-anim="1"` 动画守卫。

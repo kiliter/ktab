@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ArrowUpCircle,
   Database,
   Palette,
   Search,
@@ -23,12 +24,22 @@ import { AppearanceTab } from './settings/AppearanceTab';
 import { BackupTab } from './settings/BackupTab';
 import { GeneralTab } from './settings/GeneralTab';
 import { SearchTab } from './settings/SearchTab';
+import { UpdateTab } from './settings/UpdateTab';
 import { ModalShell } from './ui/ModalShell';
 
-type TabId = 'general' | 'appearance' | 'search' | 'account' | 'backup';
+export type SettingsTabId =
+  | 'general'
+  | 'appearance'
+  | 'search'
+  | 'account'
+  | 'backup'
+  | 'update';
 
 interface Props {
   open: boolean;
+  initialTab?: SettingsTabId;
+  hasSystemUpdate?: boolean;
+  onUpdateAvailabilityChange?: (hasUpdate: boolean) => void;
   config: AppearanceConfig;
   groups: GroupItem[];
   activeGroupId: string;
@@ -54,7 +65,7 @@ interface Props {
 }
 
 const NAV_ITEMS: Array<{
-  id: TabId;
+  id: SettingsTabId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
@@ -63,10 +74,14 @@ const NAV_ITEMS: Array<{
   { id: 'search', label: '搜索引擎', icon: Search },
   { id: 'account', label: '账号与安全', icon: ShieldCheck },
   { id: 'backup', label: '数据与备份', icon: Database },
+  { id: 'update', label: '系统更新', icon: ArrowUpCircle },
 ];
 
 export const SettingsModal: React.FC<Props> = ({
   open,
+  initialTab,
+  hasSystemUpdate,
+  onUpdateAvailabilityChange,
   config,
   groups,
   activeGroupId,
@@ -90,7 +105,13 @@ export const SettingsModal: React.FC<Props> = ({
   onRequestConfirm,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<TabId>('general');
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab || 'general');
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   if (!open) return null;
 
@@ -136,6 +157,17 @@ export const SettingsModal: React.FC<Props> = ({
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   <span>{item.label}</span>
+                  {item.id === 'update' && hasSystemUpdate && (
+                    <span
+                      className={`ml-auto px-1.5 py-0.5 rounded-full font-mono-tech text-[9px] font-bold ${
+                        active
+                          ? 'bg-[#D4AF37] text-[#171512]'
+                          : 'bg-[#171512] text-[#F5E1A4]'
+                      }`}
+                    >
+                      NEW
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -144,7 +176,7 @@ export const SettingsModal: React.FC<Props> = ({
 
         <div className="hidden sm:block pt-3 border-t border-[#C89E42]/25 px-2">
           <div className="font-mono-tech text-[10px] text-[#8C6620] font-semibold">
-            KTAB // v1.1 GOLD FOIL
+            KTAB // LOCAL-FIRST ENGINE
           </div>
           <div className="text-[11px] text-[#786852] mt-0.5">
             IndexedDB + PocketBase SSE
@@ -218,6 +250,14 @@ export const SettingsModal: React.FC<Props> = ({
               onResetDemo={onResetDemo}
               onRequestConfirm={onRequestConfirm}
               onClose={onClose}
+            />
+          )}
+
+          {activeTab === 'update' && (
+            <UpdateTab
+              userSession={userSession}
+              onUpdateAvailabilityChange={onUpdateAvailabilityChange}
+              onRequestConfirm={onRequestConfirm}
             />
           )}
         </div>

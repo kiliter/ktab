@@ -1,11 +1,16 @@
 import {
-  ACCENT_COLOR_PALETTE,
-  deriveFallbackLetters,
+  deriveDeterministicBadge,
+  deriveTitleFromUrl,
+  isPrivateOrIntranetUrl,
   normalizeHttpUrl,
+  parseBase64DataUrl,
 } from '@ktab/shared';
+import { ktabFetchJson } from '../api/ktabHttpClient';
 import { requestFaviconFromExtension } from '../bridge/extensionBridge';
 import { matchBrandIcon } from '../data/brandIcons';
 import type { IconSourceTag, IconType } from '../types';
+
+export { deriveDeterministicBadge, deriveTitleFromUrl, isPrivateOrIntranetUrl };
 
 export interface ResolvedIconMeta {
   title?: string;
@@ -14,60 +19,6 @@ export interface ResolvedIconMeta {
   accentColor: string;
   sourceTag: IconSourceTag;
   stepSummary: string;
-}
-
-function hashString(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h);
-}
-
-export const normalizeUrl = normalizeHttpUrl;
-
-export function isPrivateOrIntranetUrl(raw: string): boolean {
-  try {
-    const u = new URL(normalizeUrl(raw));
-    const host = u.hostname.toLowerCase();
-    return (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      host.endsWith('.lan') ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function deriveTitleFromUrl(raw: string): string {
-  try {
-    const u = new URL(normalizeUrl(raw));
-    const host = u.hostname.replace(/^www\./, '');
-    const first = host.split('.')[0] || host;
-    return first.charAt(0).toUpperCase() + first.slice(1);
-  } catch {
-    return raw.slice(0, 12) || 'Site';
-  }
-}
-
-export function deriveDeterministicBadge(
-  urlOrTitle: string
-): { letters: string; accentColor: string } {
-  const clean = urlOrTitle.trim();
-  const isUrl = /^https?:\/\//i.test(clean);
-  const base = isUrl ? deriveTitleFromUrl(clean) : clean;
-  const letters = deriveFallbackLetters(isUrl ? '' : clean, isUrl ? clean : '');
-  const accentColor =
-    ACCENT_COLOR_PALETTE[hashString(base || 'ktab') % ACCENT_COLOR_PALETTE.length];
-  return { letters, accentColor };
 }
 
 /**
@@ -139,6 +90,29 @@ export function compressImageToWebP(
 }
 
 /**
+ * Compresses an uploaded or pasted icon image to <=128px WebP, falling back cleanly
+ * to FileReader DataURL if canvas decoding fails (e.g. specialized ICO/SVG).
+ */
+export async function compressIconFileToDataUrl(
+  file: File,
+  maxSize = 128
+): Promise<string> {
+  try {
+    return await compressImageToWebP(file, { maxSize, quality: 0.88 });
+  } catch {
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('读取图标失败'));
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('读取图标失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+}
+
+/**
  * Generates both full-res (<=1920px WebP) and gallery thumb (<=480px WebP) for wallpaper uploads.
  */
 export async function compressWallpaperUpload(
@@ -169,20 +143,15 @@ export async function generateAntiFlashBlurThumb(
 }
 
 /**
- * Converts a dataURL into a Blob for multipart PocketBase file uploads.
+ * Converts a dataURL into a Blob for multipart PocketBase file uploads using @ktab/shared lookup decoder.
  */
 export function dataUrlToBlob(dataUrl: string): Blob | null {
   try {
-    const [header, base64] = dataUrl.split(',');
-    if (!header || !base64) return null;
-    const mimeMatch = header.match(/data:([^;]+);base64/);
-    const mime = mimeMatch ? mimeMatch[1] : 'image/webp';
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new Blob([bytes], { type: mime });
+    const parsed = parseBase64DataUrl(dataUrl);
+    if (!parsed) return null;
+    const copy = new Uint8Array(parsed.bytes.byteLength);
+    copy.set(parsed.bytes);
+    return new Blob([copy], { type: parsed.mime || 'image/webp' });
   } catch {
     return null;
   }
@@ -205,7 +174,7 @@ export async function resolveSiteMetaAndIcon(
   } = {}
 ): Promise<ResolvedIconMeta> {
   const { currentTitle = '', serverUrl, authToken, onStep } = options;
-  const fullUrl = normalizeUrl(rawUrl);
+  const fullUrl = normalizeHttpUrl(rawUrl);
 
   // L1: Offline brand icon matcher (0ms, zero network)
   onStep?.('L1 检索官方原版品牌图标库...');
@@ -249,34 +218,22 @@ export async function resolveSiteMetaAndIcon(
     };
   }
 
-  // L3: PocketBase Server /api/ktab/fetch-meta (skip for private LAN IPs which server cannot reach)
-  if (!isPrivate && serverUrl) {
+  // L3: PocketBase Server /api/ktab/fetch-meta (skip for private LAN/Tailscale IPs which server cannot reach)
+  if (!isPrivate && serverUrl && fullUrl) {
     onStep?.('L2 未命中 → 转调 L3 云端 /api/ktab/fetch-meta（含海外 CF Worker 兜底）...');
     try {
-      const endpoint = `${serverUrl.replace(/\/+$/, '')}/api/ktab/fetch-meta`;
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (authToken) {
-        headers.Authorization = authToken;
-      }
-
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(endpoint, {
+      const { ok, data } = await ktabFetchJson<{
+        title?: string;
+        iconDataUrl?: string;
+        iconUrl?: string;
+      }>(serverUrl, '/api/ktab/fetch-meta', {
         method: 'POST',
-        headers,
-        body: JSON.stringify({ url: fullUrl }),
-        signal: controller.signal,
+        token: authToken,
+        body: { url: fullUrl },
+        timeoutMs: 5000,
       });
-      window.clearTimeout(timeout);
 
-      if (res.ok) {
-        const data = (await res.json()) as {
-          title?: string;
-          iconDataUrl?: string;
-          iconUrl?: string;
-        };
+      if (ok && data) {
         const resolvedTitle = currentTitle || data.title || deriveTitleFromUrl(fullUrl);
         const rawIcon = data.iconDataUrl || data.iconUrl;
         if (rawIcon) {
@@ -312,7 +269,7 @@ export async function resolveSiteMetaAndIcon(
   }
 
   // L4: Deterministic Letter Badge
-  const fallbackTitle = currentTitle || deriveTitleFromUrl(fullUrl);
+  const fallbackTitle = currentTitle || deriveTitleFromUrl(fullUrl || rawUrl);
   const badge = deriveDeterministicBadge(fallbackTitle);
   return {
     title: fallbackTitle,

@@ -1,59 +1,213 @@
-// ktab L3 站点元数据与 Favicon 抓取处理器（含严格 SSRF 防护与 Cloudflare Worker 兜底）
+// ktab L3 站点元数据与 Favicon 抓取处理器（含逐跳手动重定向 SSRF 拦截、响应体积硬上限与 Cloudflare Worker 兜底）
 // 文件名不以 .pb.js 结尾，由 main.pb.js 在路由回调中通过 require(__hooks + "/ktab_meta.js") 加载。
 "use strict";
 
-function fetchIconAsDataUrl(iconUrl, timeoutSec, http, lib) {
+const MAX_REDIRECT_HOPS = 3;
+const MAX_HTML_BYTES = 204800; // 200KB
+const MAX_ICON_BYTES = 262144; // 256KB
+
+class SsrfRedirectError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SsrfRedirectError";
+  }
+}
+
+function parseCurlResponseHeaders(rawHeaderBlock) {
+  const lines = String(rawHeaderBlock || "").split(/\r?\n/);
+  const statusMatch = (lines[0] || "").match(/^HTTP\/\S+\s+(\d{3})/i);
+  const statusCode = statusMatch ? parseInt(statusMatch[1], 10) : 0;
+  const headers = {};
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    const idx = line.indexOf(":");
+    if (idx > 0) {
+      const k = line.slice(0, idx).trim().toLowerCase();
+      const v = line.slice(idx + 1).trim();
+      headers[k] = v;
+    }
+  }
+  return { statusCode, headers };
+}
+
+/**
+ * 使用容器内置 curl（禁用 -L 自动跟随，开启 --globoff 与 --max-filesize 硬上限）执行逐跳手动重定向抓取，
+ * 每跳均强制重新运行 lib.validateSafeUrl()，彻底阻断 302 跳转内网/云元数据 SSRF 与大文件 OOM。
+ */
+function safeFetchViaCurl(initialParsed, options, os, lib) {
+  if (!os || typeof os.cmd !== "function" || typeof os.tempDir !== "function") {
+    return null;
+  }
+
+  let currentParsed = initialParsed;
+  const maxBytes = options.maxBytes || MAX_HTML_BYTES;
+  const timeoutSec = options.timeoutSec || 5;
+  const tmpBase =
+    os.tempDir().replace(/\/+$/, "") +
+    "/ktab_meta_" +
+    Date.now() +
+    "_" +
+    Math.floor(Math.random() * 100000);
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    const hdrFile = tmpBase + "_" + hop + ".hdr";
+    const bodyFile = tmpBase + "_" + hop + ".body";
+
+    try {
+      const args = [
+        "--globoff",
+        "-sS",
+        "--max-time",
+        String(timeoutSec),
+        "--max-filesize",
+        String(maxBytes),
+        "-D",
+        hdrFile,
+        "-o",
+        bodyFile,
+      ];
+      const hdrs = options.headers || {};
+      const keys = Object.keys(hdrs);
+      for (let i = 0; i < keys.length; i++) {
+        args.push("-H", keys[i] + ": " + hdrs[keys[i]]);
+      }
+      args.push(currentParsed.href);
+
+      try {
+        os.cmd("curl", ...args).output();
+      } catch (_) {
+        // curl 在超 --max-filesize (exit 63) 或超时时抛错，下面通过已落盘的 header/body 判断
+      }
+
+      const rawHdr = toString(os.readFile(hdrFile));
+      const parsedHdr = parseCurlResponseHeaders(rawHdr);
+      if (!parsedHdr.statusCode) {
+        throw new Error("Upstream unreachable");
+      }
+
+      const code = parsedHdr.statusCode;
+      if (code === 301 || code === 302 || code === 303 || code === 307 || code === 308) {
+        const location = parsedHdr.headers["location"] || "";
+        if (!location) {
+          return { statusCode: code, headers: parsedHdr.headers, bodyBytes: [], finalParsed: currentParsed };
+        }
+        if (hop === MAX_REDIRECT_HOPS) {
+          throw new SsrfRedirectError("目标站点重定向次数过多");
+        }
+        const nextHref = lib.resolveRelativeUrl(currentParsed, location);
+        const nextCheck = lib.validateSafeUrl(nextHref);
+        if (!nextCheck.ok) {
+          throw new SsrfRedirectError(nextCheck.reason || "拦截到指向内网或非法地址的重定向");
+        }
+        currentParsed = nextCheck.parsed;
+        continue;
+      }
+
+      let bodyBytes = [];
+      try {
+        bodyBytes = os.readFile(bodyFile) || [];
+      } catch (_) {
+        bodyBytes = [];
+      }
+
+      return {
+        statusCode: code,
+        headers: parsedHdr.headers,
+        bodyBytes,
+        finalParsed: currentParsed,
+      };
+    } finally {
+      try {
+        os.remove(hdrFile);
+      } catch (_) {}
+      try {
+        os.remove(bodyFile);
+      } catch (_) {}
+    }
+  }
+
+  throw new SsrfRedirectError("目标站点重定向次数过多");
+}
+
+function fetchIconAsDataUrl(iconUrl, timeoutSec, ctx) {
   if (!iconUrl) return "";
+  const { http, os, lib } = ctx;
   const iconCheck = lib.validateSafeUrl(iconUrl);
   if (!iconCheck.ok) return "";
 
   try {
-    const iconRes = http.send({
-      url: iconCheck.parsed.href,
-      method: "GET",
-      headers: {
-        "User-Agent": "ktab-icon-fetcher/1.0",
-        Accept: "image/*,*/*;q=0.8",
+    let statusCode = 0;
+    let ct = "";
+    let bodyBytes = null;
+    let finalHref = iconCheck.parsed.href;
+
+    const curlRes = safeFetchViaCurl(
+      iconCheck.parsed,
+      {
+        timeoutSec: Math.min(timeoutSec, 5),
+        maxBytes: MAX_ICON_BYTES,
+        headers: {
+          "User-Agent": "ktab-icon-fetcher/1.0",
+          Accept: "image/*,*/*;q=0.8",
+        },
       },
-      timeout: Math.min(timeoutSec, 5),
-    });
+      os,
+      lib
+    );
+
+    if (curlRes) {
+      statusCode = curlRes.statusCode;
+      ct = String(curlRes.headers["content-type"] || "");
+      bodyBytes = curlRes.bodyBytes;
+      finalHref = curlRes.finalParsed.href;
+    } else if (http && typeof http.send === "function") {
+      const iconRes = http.send({
+        url: iconCheck.parsed.href,
+        method: "GET",
+        headers: {
+          "User-Agent": "ktab-icon-fetcher/1.0",
+          Accept: "image/*,*/*;q=0.8",
+        },
+        timeout: Math.min(timeoutSec, 5),
+      });
+      statusCode = iconRes.statusCode;
+      const rawCt =
+        (iconRes.headers &&
+          (iconRes.headers["Content-Type"] || iconRes.headers["content-type"])) ||
+        "";
+      ct = Array.isArray(rawCt) ? String(rawCt[0] || "") : String(rawCt);
+      bodyBytes = iconRes.body;
+    }
 
     if (
-      iconRes.statusCode < 200 ||
-      iconRes.statusCode >= 300 ||
-      !iconRes.body ||
-      iconRes.body.length === 0 ||
-      iconRes.body.length > 262144
+      statusCode < 200 ||
+      statusCode >= 300 ||
+      !bodyBytes ||
+      bodyBytes.length === 0 ||
+      bodyBytes.length > MAX_ICON_BYTES
     ) {
       return "";
     }
 
-    const rawCt =
-      (iconRes.headers &&
-        (iconRes.headers["Content-Type"] || iconRes.headers["content-type"])) ||
-      "";
-    const ct = Array.isArray(rawCt) ? String(rawCt[0] || "") : String(rawCt);
     const mime = ct.split(";")[0].trim().toLowerCase();
-    const href = iconCheck.parsed.href;
-
     if (
       !mime.startsWith("image/") &&
-      !/\.(ico|png|svg|webp|jpg|jpeg|gif)(\?|$)/i.test(href)
+      !/\.(ico|png|svg|webp|jpg|jpeg|gif)([?#]|$)/i.test(finalHref)
     ) {
       return "";
     }
 
     const safeMime = mime.startsWith("image/")
       ? mime
-      : /\.svg(\?|$)/i.test(href)
+      : /\.svg([?#]|$)/i.test(finalHref)
       ? "image/svg+xml"
-      : /\.png(\?|$)/i.test(href)
+      : /\.png([?#]|$)/i.test(finalHref)
       ? "image/png"
-      : /\.webp(\?|$)/i.test(href)
+      : /\.webp([?#]|$)/i.test(finalHref)
       ? "image/webp"
       : "image/x-icon";
 
-    return "data:" + safeMime + ";base64," + lib.bytesToBase64(iconRes.body);
+    return "data:" + safeMime + ";base64," + lib.bytesToBase64(bodyBytes);
   } catch (_) {
     return "";
   }
@@ -62,7 +216,7 @@ function fetchIconAsDataUrl(iconUrl, timeoutSec, http, lib) {
 function tryCfWorkerFallback(parsedUrl, timeoutSec, reason, ctx) {
   const cfWorkerUrl = String(ctx.os.getenv("KTAB_CF_WORKER_URL") || "").trim();
   const cfWorkerSecret = String(ctx.os.getenv("KTAB_CF_WORKER_SECRET") || "").trim();
-  if (!cfWorkerUrl || !cfWorkerSecret) return null;
+  if (!cfWorkerUrl || !cfWorkerSecret || !ctx.http) return null;
 
   try {
     const cfRes = ctx.http.send({
@@ -88,7 +242,7 @@ function tryCfWorkerFallback(parsedUrl, timeoutSec, reason, ctx) {
       };
     }
   } catch (_) {
-    // Worker 不可达时继续走下方错误兜底
+    // Worker 不可达时走下方错误兜底
   }
   return null;
 }
@@ -98,13 +252,12 @@ function tryCfWorkerFallback(parsedUrl, timeoutSec, reason, ctx) {
  */
 function handleFetchMeta(e, ctx) {
   const lib = ctx.lib;
-  const body = (e.requestInfo && e.requestInfo().body) || {};
+  const body = lib.readBody(e);
   const targetUrl = String(body.url || "").trim();
 
   const check = lib.validateSafeUrl(targetUrl);
   if (!check.ok) {
-    const msg = check.reason || "无效的目标 URL";
-    return e.json(400, { error: msg, message: msg });
+    return lib.jsonError(e, 400, check.reason || "无效的目标 URL");
   }
 
   const timeoutMs = parseInt(ctx.os.getenv("KTAB_FETCH_TIMEOUT_MS") || "4500", 10);
@@ -114,32 +267,51 @@ function handleFetchMeta(e, ctx) {
   );
 
   try {
-    const res = ctx.http.send({
-      url: check.parsed.href,
-      method: "GET",
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 ktab/1.0",
-        Accept:
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-      },
-      timeout: timeoutSec,
-    });
+    const reqHeaders = {
+      "User-Agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 ktab/1.0",
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    };
 
-    if (res.statusCode >= 200 && res.statusCode < 400) {
-      const meta = lib.extractHtmlMeta(res.raw || "", check.parsed);
-      const iconDataUrl = fetchIconAsDataUrl(
-        meta.iconUrl,
+    let statusCode = 0;
+    let rawHtml = "";
+    let finalParsed = check.parsed;
+
+    const curlRes = safeFetchViaCurl(
+      check.parsed,
+      {
         timeoutSec,
-        ctx.http,
-        lib
-      );
+        maxBytes: MAX_HTML_BYTES,
+        headers: reqHeaders,
+      },
+      ctx.os,
+      lib
+    );
+
+    if (curlRes) {
+      statusCode = curlRes.statusCode;
+      rawHtml = toString(curlRes.bodyBytes);
+      finalParsed = curlRes.finalParsed;
+    } else if (ctx.http && typeof ctx.http.send === "function") {
+      const res = ctx.http.send({
+        url: check.parsed.href,
+        method: "GET",
+        headers: reqHeaders,
+        timeout: timeoutSec,
+      });
+      statusCode = res.statusCode;
+      rawHtml = res.raw || "";
+    }
+
+    if (statusCode >= 200 && statusCode < 300) {
+      const meta = lib.extractHtmlMeta(rawHtml, finalParsed);
+      const iconDataUrl = fetchIconAsDataUrl(meta.iconUrl, timeoutSec, ctx);
       return e.json(200, {
         title: meta.title,
         iconUrl: meta.iconUrl,
         iconDataUrl,
-        finalUrl: check.parsed.href,
+        finalUrl: finalParsed.href,
         source: "direct",
       });
     }
@@ -147,21 +319,22 @@ function handleFetchMeta(e, ctx) {
     const workerData = tryCfWorkerFallback(
       check.parsed,
       timeoutSec,
-      "http-" + res.statusCode,
+      "http-" + statusCode,
       ctx
     );
     if (workerData) {
       return e.json(200, workerData);
     }
 
-    const msg = "目标站点返回异常状态码：" + res.statusCode;
-    return e.json(502, {
-      error: msg,
-      message: msg,
+    return lib.jsonError(e, 502, "目标站点返回异常状态码：" + statusCode, {
       title: check.parsed.hostname,
       iconUrl: check.parsed.origin + "/favicon.ico",
     });
   } catch (err) {
+    if (err && err.name === "SsrfRedirectError") {
+      return lib.jsonError(e, 400, err.message);
+    }
+
     const workerData = tryCfWorkerFallback(
       check.parsed,
       timeoutSec,
@@ -172,10 +345,7 @@ function handleFetchMeta(e, ctx) {
       return e.json(200, workerData);
     }
 
-    const msg = "目标站点直连超时或不可达";
-    return e.json(504, {
-      error: msg,
-      message: msg,
+    return lib.jsonError(e, 504, "目标站点直连超时或不可达", {
       detail: String(err && err.message ? err.message : err),
       title: check.parsed.hostname,
       iconUrl: check.parsed.origin + "/favicon.ico",

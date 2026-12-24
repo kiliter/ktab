@@ -1,0 +1,35 @@
+# ktab 生产级单容器一键部署编排（支持设置面板免 docker.sock 在线热更新，配合宿主机 Lucky 反向代理与 HTTPS）
+services:
+  ktab:
+    image: ${KTAB_IMAGE:-ghcr.io/kiliter/ktab:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PB_VERSION: ${PB_VERSION:-0.25.9}
+    container_name: ktab-pocketbase
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # 仅绑定本机回环地址，由宿主机 Lucky 反向代理至 127.0.0.1:8090 并托管 HTTPS 证书
+    ports:
+      - "127.0.0.1:${PB_PORT:-8090}:8090"
+    env_file:
+      - path: ./packages/server/.env
+        required: false
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      KTAB_UPDATE_REPO: ${KTAB_UPDATE_REPO:-kiliter/ktab}
+      KTAB_AUTO_CHECK_UPDATE: ${KTAB_AUTO_CHECK_UPDATE:-true}
+      KTAB_GITHUB_PROXY: ${KTAB_GITHUB_PROXY:-}
+      KTAB_GITHUB_TOKEN: ${KTAB_GITHUB_TOKEN:-}
+    volumes:
+      # 单目录持久化（含 SQLite 主库、壁纸/图标附件、本地备份与在线 OTA 热更新版本包）
+      - ${KTAB_DATA_VOLUME:-./packages/server/pb_data}:/pb/pb_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

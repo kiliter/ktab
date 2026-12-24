@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  getBrandIconBySlug,
+  matchBrandIcon,
+  searchBrandIcons,
+} from '../src/data/brandIcons.ts';
+import { buildQrSvgPath, encodeQrMatrix } from '../src/utils/qrCodeSvg.ts';
+import { detectStaticAssetSkew } from '../src/utils/staticCacheRefresh.ts';
+import {
+  formatWebAuthnBrowserError,
+  getWebAuthnDomainError,
+  isBareIpHostname,
+} from '../src/auth/passkeyDomain.ts';
+
+test('brandIcons O(1) slug lookup and boundary-safe domain/keyword matcher prevent false positives', () => {
+  assert.equal(getBrandIconBySlug('github')?.name, 'GitHub');
+  assert.equal(getBrandIconBySlug('nonexistent-slug'), undefined);
+
+  // Domain & subdomain exact/suffix matching without short-keyword collisions
+  assert.equal(matchBrandIcon('https://chatgpt.com/')?.slug, 'chatgpt');
+  assert.equal(matchBrandIcon('https://www.baidu.com/')?.slug, 'baidu');
+  assert.equal(matchBrandIcon('https://www.npmjs.com/package/vite')?.slug, 'npm');
+  assert.equal(matchBrandIcon('https://dash.cloudflare.com')?.slug, 'cloudflare');
+
+  // Generic port :8080 must NOT misclassify arbitrary LAN apps as CasaOS
+  assert.equal(matchBrandIcon('http://192.168.1.5:8080/admin Internal ERP'), null);
+
+  // Dedicated service port :8123 still matches Home Assistant
+  assert.equal(matchBrandIcon('http://192.168.1.10:8123')?.slug, 'home-assistant');
+
+  // Word-boundary & scored brand matching hits exact brand instead of generic category words ("Proxy", "AI")
+  assert.equal(
+    matchBrandIcon('http://192.168.1.20:81 NPM Reverse Proxy')?.slug,
+    'nginx-proxy-manager'
+  );
+  assert.equal(
+    matchBrandIcon('https://internal.corp/ Claude AI Assistant')?.slug,
+    'claude'
+  );
+  assert.equal(
+    matchBrandIcon('http://10.0.0.5 Home Assistant HA')?.slug,
+    'home-assistant'
+  );
+
+  const results = searchBrandIcons('cloudflare', 'all');
+  assert.ok(results.some((item) => item.slug === 'cloudflare'));
+});
+
+test('qrCodeSvg encodes RFC 6238 otpauth URIs into standard ISO/IEC 18004 QR matrices with finder patterns', () => {
+  const otpauth =
+    'otpauth://totp/ktab:admin%40ktab.local?secret=JBSWY3DPEHPK3PXP&issuer=ktab&algorithm=SHA1&digits=6&period=30';
+  const qr = encodeQrMatrix(otpauth);
+  assert.ok(qr);
+
+  // Version 5..7 range for ~108 byte payload -> size = 17 + 4 * version, flat Uint8Array(size * size)
+  assert.ok(qr.size >= 37 && qr.size <= 57);
+  assert.equal(qr.modules.length, qr.size * qr.size);
+
+  const at = (r: number, c: number) => qr.modules[r * qr.size + c];
+
+  // Verify 7x7 top-left, top-right, and bottom-left finder outer corners and center dark modules
+  for (const [r0, c0] of [
+    [0, 0],
+    [0, qr.size - 7],
+    [qr.size - 7, 0],
+  ]) {
+    assert.equal(at(r0, c0), 1);
+    assert.equal(at(r0, c0 + 6), 1);
+    assert.equal(at(r0 + 6, c0), 1);
+    assert.equal(at(r0 + 6, c0 + 6), 1);
+    assert.equal(at(r0 + 1, c0 + 1), 0);
+    assert.equal(at(r0 + 3, c0 + 3), 1);
+  }
+
+  const svg = buildQrSvgPath(otpauth);
+  assert.ok(svg);
+  assert.equal(svg.viewBoxSize, qr.size);
+  assert.ok(svg.pathD.startsWith('M0 0h7v1h-7z'));
+});
+
+test('detectStaticAssetSkew catches cached version mismatch and same-version rebuilds with zero false positives on fresh boot', () => {
+  // 1. Fresh boot where compiled bundle version & entryScript match live /version.json -> no skew, records baseline fingerprint
+  const first = detectStaticAssetSkew({
+    compiledVersion: '1.2.8',
+    domEntryScript: '/assets/index-AAA111.js',
+    baselineFingerprint: null,
+    remoteMeta: {
+      version: '1.2.8',
+      entryScript: '/assets/index-AAA111.js',
+      commit: '4397c97e',
+      builtAt: '2026-12-24T16:00:00Z',
+    },
+  });
+  assert.equal(first.hasSkew, false);
+  assert.equal(first.reason, 'none');
+
+  // 2. Subsequent visibility check with identical /version.json -> no skew
+  const second = detectStaticAssetSkew('1.2.8', first.nextBaselineFingerprint, {
+    version: '1.2.8',
+    entryScript: '/assets/index-AAA111.js',
+    commit: '4397c97e',
+    builtAt: '2026-12-24T16:00:00Z',
+  });
+  assert.equal(second.hasSkew, false);
+
+  // 3. Stale SW/browser bundle (1.2.8) when server /version.json is already 1.2.9 -> immediate skew
+  const staleBundle = detectStaticAssetSkew('1.2.8', null, {
+    version: 'v1.2.9',
+    entryScript: '/assets/index-BBB222.js',
+    commit: '99887766',
+    builtAt: '2026-12-25T08:00:00Z',
+  });
+  assert.equal(staleBundle.hasSkew, true);
+  assert.equal(staleBundle.remoteVersion, '1.2.9');
+
+  // 4. Anti-infinite-loop latch: after user clicks "立即刷新" once for that exact remoteFingerprint, never re-pops for the same fingerprint!
+  const afterRefreshLatch = detectStaticAssetSkew({
+    compiledVersion: '1.2.8',
+    domEntryScript: '/assets/index-AAA111.js',
+    baselineFingerprint: null,
+    alreadyRefreshedFingerprint: staleBundle.remoteFingerprint,
+    remoteMeta: {
+      version: 'v1.2.9',
+      entryScript: '/assets/index-BBB222.js',
+      commit: '99887766',
+      builtAt: '2026-12-25T08:00:00Z',
+    },
+  });
+  assert.equal(afterRefreshLatch.hasSkew, false);
+  assert.equal(afterRefreshLatch.nextBaselineFingerprint, staleBundle.remoteFingerprint);
+
+  // 5. Same version 1.2.8 rebuilt/hotfixed while tab stays open -> entry_hash_mismatch / build_fingerprint_changed
+  const sameVerHotfix = detectStaticAssetSkew({
+    compiledVersion: '1.2.8',
+    domEntryScript: '/assets/index-AAA111.js',
+    baselineFingerprint: first.nextBaselineFingerprint,
+    remoteMeta: {
+      version: '1.2.8',
+      entryScript: '/assets/index-CCC333.js',
+      commit: 'abcdef12',
+      builtAt: '2026-12-24T18:30:00Z',
+    },
+  });
+  assert.equal(sameVerHotfix.hasSkew, true);
+  assert.equal(sameVerHotfix.reason, 'entry_hash_mismatch');
+});
+
+test('passkeyDomain guards bare-IP access and translates WebAuthn invalid-domain SecurityError into actionable Chinese guidance', () => {
+  assert.equal(isBareIpHostname('127.0.0.1'), true);
+  assert.equal(isBareIpHostname('[::1]'), true);
+  assert.equal(isBareIpHostname('192.168.1.20'), true);
+  assert.equal(isBareIpHostname('localhost'), false);
+  assert.equal(isBareIpHostname('tab.example.com'), false);
+
+  // Loopback IP guides directly to http://localhost:<port>
+  const loopbackMsg = getWebAuthnDomainError({
+    hostname: '127.0.0.1',
+    port: '8090',
+    protocol: 'http:',
+  });
+  assert.ok(loopbackMsg?.includes('http://localhost:8090'));
+
+  // LAN IP guides to HTTPS domain or password login
+  const lanMsg = getWebAuthnDomainError({
+    hostname: '192.168.1.20',
+    port: '8090',
+    protocol: 'http:',
+  });
+  assert.ok(lanMsg?.includes('HTTPS 域名'));
+
+  // Domain vs KTAB_RP_ID mismatch gives clear mismatch hint
+  const mismatchMsg = getWebAuthnDomainError({
+    hostname: 'tab.real.com',
+    protocol: 'https:',
+    rpId: 'tab.yourdomain.com',
+  });
+  assert.ok(mismatchMsg?.includes('KTAB_RP_ID'));
+
+  // Matching domain or subdomain passes
+  assert.equal(
+    getWebAuthnDomainError({
+      hostname: 'localhost',
+      port: '8090',
+      protocol: 'http:',
+      rpId: 'localhost',
+    }),
+    null
+  );
+  assert.equal(
+    getWebAuthnDomainError({
+      hostname: 'tab.example.com',
+      protocol: 'https:',
+      rpId: 'example.com',
+    }),
+    null
+  );
+
+  // Native Chromium SecurityError ("This is an invalid domain.") is translated cleanly
+  const translated = formatWebAuthnBrowserError(
+    { name: 'SecurityError', message: 'This is an invalid domain.' },
+    {
+      action: 'login',
+      hostname: '127.0.0.1',
+      port: '8090',
+      protocol: 'http:',
+      rpId: 'localhost',
+    }
+  );
+  assert.ok(translated.includes('http://localhost:8090'));
+});

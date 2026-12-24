@@ -10,24 +10,17 @@
 
 `ktab` 后端采用**单容器 PocketBase `v0.25.9`** 架构，**严禁在容器编排中内置 Caddy 或 Nginx**——HTTPS SSL 证书签发、域名路由与反向代理统一由宿主机已有的 **Lucky** 接管。
 
-### 1.1 镜像与编排要点
+### 1.1 一体化多阶段镜像、容器内守护进程与单卷持久化要点
 
-- **镜像定义**（[`packages/server/Dockerfile`](../packages/server/Dockerfile)）：
-  - 基于 `alpine:3.21` 两阶段构建，通过 `TARGETARCH` 原生支持 `amd64` / `arm64` / `armv7`。
-  - 默认内置 `PB_VERSION=0.25.9`，启动命令：
-    ```text
-    /usr/local/bin/pocketbase serve --http=0.0.0.0:8090 --dir=/pb/pb_data --publicDir=/pb/pb_public --hooksDir=/pb/pb_hooks --migrationsDir=/pb/pb_migrations
-    ```
-  - 内置 `HEALTHCHECK` 每 30 秒探测 `http://127.0.0.1:8090/api/health`。
-- **容器编排**（[`packages/server/docker-compose.yml`](../packages/server/docker-compose.yml)）：
+- **生产一体化镜像定义**（根 [`Dockerfile`](../Dockerfile) 与 [`packages/server/Dockerfile`](../packages/server/Dockerfile)）：
+  - 根 `Dockerfile` 采用三阶段构建（`node:22-alpine` 构建 `@ktab/shared` + `@ktab/web` 与 `version.json` → `alpine:3.21` 按 `TARGETARCH` 下载官方静态 `pocketbase v0.25.9`（支持 `amd64` / `arm64` / `armv7`） → `alpine:3.21` 极简运行时）。
+  - 镜像将黄金基线产物固化在 `/pb/defaults/{pb_public,pb_hooks,pb_migrations,version.json}`，并由 [`packages/server/entrypoint.sh`](../packages/server/entrypoint.sh) 作为容器 PID 1 轻量进程守护器托管 PocketBase 子进程（**彻底免去高危 `/var/run/docker.sock` 挂载**）：
+    - 启动时自动比对「镜像基线版本 `/pb/defaults/version.json`」与「持久化热更版本 `/pb/pb_data/ota/state.json`」，若用户手动 `docker compose pull` 了更高版本镜像则自动采用镜像新版本（防旧 OTA 降级），否则继续加载持久化 OTA 版本（重建容器绝不丢失在线升级）；
+    - 接收 Web 设置面板写入的 `/pb/pb_data/ota/pending.json` 指令原地热重启 PocketBase，并在 8 秒内探测 `http://127.0.0.1:8090/api/health`；若新版本启动崩溃或自检未通过，立即自动回滚至上一可用版本并在 `state.json` 中记录回滚告警。
+- **容器编排**（根 [`docker-compose.yml`](../docker-compose.yml) 与 [`packages/server/docker-compose.yml`](../packages/server/docker-compose.yml)）：
+  - 默认镜像地址：`ghcr.io/kiliter/ktab:latest`（同时支持本地 `docker compose up -d --build` 源码直构）。
   - **回环绑定红线**：端口仅映射 `127.0.0.1:${PB_PORT:-8090}:8090`，避免公网裸露明文 HTTP 端口。
-  - **4 卷标准挂载**：
-    | 宿主机目录 | 容器内路径 | 用途 |
-    | --- | --- | --- |
-    | `./pb_data` | `/pb/pb_data` | SQLite 主库、上传壁纸与图标文件（需定期备份） |
-    | `./pb_public` | `/pb/pb_public` | Web PWA 静态构建产物（纯前端更新直接 `rsync`，零容器重启） |
-    | `./pb_hooks` | `/pb/pb_hooks` | PocketBase Goja JSVM 钩子与自定义 API |
-    | `./pb_migrations` | `/pb/pb_migrations` | 启动自动建表迁移脚本 |
+  - **单目录持久化挂载**：生产环境仅需挂载 `./pb_data:/pb/pb_data` 一个目录，即可同时持久化 SQLite 主库、壁纸与图标附件、`backups/` 数据库快照以及 `ota/releases/<version>/` 在线热更新版本包。
 
 ### 1.2 环境变量配置表
 
@@ -38,14 +31,18 @@
 | `TZ` | `Asia/Shanghai` | 容器时区 |
 | `PB_VERSION` | `0.25.9` | PocketBase 构建版本号 |
 | `PB_PORT` | `8090` | 宿主机 `127.0.0.1` 回环监听端口（供 Lucky 反代） |
-| `KTAB_APP_URL` | `https://tab.yourdomain.com` | 正式对外 HTTPS 地址（无尾斜杠） |
-| `KTAB_RP_ID` | `tab.yourdomain.com` | WebAuthn Relying Party ID（不含协议与端口；留空时从请求 `Origin`/`Host` 推导） |
+| `KTAB_APP_URL` | 留空（可选） | 对外访问地址（默认留空自动适配当前浏览器访问域名；也可显式填入 Lucky 反代 HTTPS 地址） |
+| `KTAB_RP_ID` | 留空（自动适配） | WebAuthn Relying Party ID（**默认留空**，按请求 `Origin` / `X-Forwarded-Host` 自动签发并锁入 HMAC Challenge，天然兼容本机 `localhost:5178/8090` 与多个 Lucky 反代域名；**严禁填纯 IP**） |
 | `KTAB_RP_NAME` | `ktab` | WebAuthn 与 TOTP 显示的发行方名称 |
-| `KTAB_RP_ORIGINS` | `https://tab.yourdomain.com,http://localhost:5178` | 允许发起 WebAuthn 的 Origin 白名单（逗号分隔；注意本地开发强制 `5178` 端口） |
+| `KTAB_RP_ORIGINS` | 留空（自动适配） | 可选 WebAuthn Origin 白名单（**默认留空**，由 HMAC Challenge 精确锁定发起 Origin；仅在需显式限制固定来源列表时填写） |
 | `KTAB_CHALLENGE_SECRET` | 64 位随机十六进制 | WebAuthn Challenge HMAC-SHA256 签名密钥（生产必改，可用 `openssl rand -hex 32` 生成） |
 | `KTAB_FETCH_TIMEOUT_MS` | `4500` | L3 服务端直连抓取超时毫秒数（内部夹紧至 `2~15s`） |
 | `KTAB_CF_WORKER_URL` | 留空（可选） | 海外站点 L3 抓取兜底 Cloudflare Worker URL |
 | `KTAB_CF_WORKER_SECRET` | 留空（可选） | 与 CF Worker 共享的 `X-Ktab-Secret` 鉴权密钥 |
+| `KTAB_UPDATE_REPO` | `kiliter/ktab` | 在线更新检查的目标 GitHub 仓库（`owner/repo`，可在 Web 设置随时修改） |
+| `KTAB_AUTO_CHECK_UPDATE` | `true` | 是否开启每 6 小时后台静默检测新版本并在设置图标展示提醒（绝不阻塞启动） |
+| `KTAB_GITHUB_PROXY` | 留空（可选） | 国内网络拉取 GitHub Release 更新包的加速前缀（如 `https://ghfast.top`） |
+| `KTAB_GITHUB_TOKEN` | 留空（可选） | 可选 GitHub Token（解除 GitHub REST API 匿名 60 次/小时限流） |
 
 ---
 
@@ -103,13 +100,14 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 
 | 文件路径 | 职责 |
 | --- | --- |
-| [`packages/server/pb_hooks/main.pb.js`](../packages/server/pb_hooks/main.pb.js) | 薄入口：全局响应头中间件 `routerUse` + 12 条自定义路由注册（含系统初始化、管理员账号管理、Meta 抓取、Passkey 与 TOTP） |
+| [`packages/server/pb_hooks/main.pb.js`](../packages/server/pb_hooks/main.pb.js) | 薄入口：全局响应头中间件 `routerUse` + 自定义路由注册（系统初始化、管理员账号管理、WebDAV 备份、容器内在线 OTA 更新、Meta 抓取、Passkey 与 TOTP） |
 | [`packages/server/pb_hooks/ktab_admin.js`](../packages/server/pb_hooks/ktab_admin.js) | 私有部署引导与管理员鉴权：`GET /api/ktab/system/status`、`POST /api/ktab/system/setup`（0 用户首启建管理员并自动初始化默认分组）及管理员专属 `GET/POST/DELETE /api/ktab/admin/users` |
 | [`packages/server/pb_hooks/ktab_webdav.js`](../packages/server/pb_hooks/ktab_webdav.js) | 管理员专属 SQLite → WebDAV 备份与下载：`GET/POST /api/ktab/admin/webdav/config`、`POST /api/ktab/admin/webdav/test`、`POST /api/ktab/admin/webdav/backup`、`POST /api/ktab/admin/sqlite/download` 与每小时定时检查任务 `ktab_webdav_auto_backup` |
-| [`packages/server/pb_hooks/ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js) | 纯 JS 工具库：UTF-8/Base64URL/Base32、RFC 6238 SHA-1/HMAC-SHA1 TOTP、严格 SSRF 与 URL 解析、HTML Title/Favicon 提取、WebAuthn CBOR/AuthenticatorData 解析、20+ AAGUID 提供方映射表 |
-| [`packages/server/pb_hooks/ktab_meta.js`](../packages/server/pb_hooks/ktab_meta.js) | `POST /api/ktab/fetch-meta`：L3 直连抓取、高分图标转 Data URI、CF Worker 自动兜底 |
-| [`packages/server/pb_hooks/ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js) | `POST /api/ktab/auth/passkey/{options,register,login}` + 公共 `verifyClientDataChallengeAndOrigin()` + 有界单次消费防重放 Store |
-| [`packages/server/pb_hooks/ktab_totp.js`](../packages/server/pb_hooks/ktab_totp.js) | `POST /api/ktab/auth/totp/{setup,verify,disable}` + `users.totp_enabled` 同步 |
+| [`packages/server/pb_hooks/ktab_update.js`](../packages/server/pb_hooks/ktab_update.js) | 管理员专属免 `docker.sock` 容器内在线 OTA 热更新与回滚：`GET /api/ktab/admin/update/status`、`POST /api/ktab/admin/update/{config,check,apply,rollback}` 与 6 小时定时检测 `ktab_update_auto_check` |
+| [`packages/server/pb_hooks/ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js) | 纯 JS 高性能工具库：O(1) 查表法 UTF-8/Base64/Base64URL/Base32、纯 JS SHA-256（WebAuthn `rpIdHash` 校验）与 RFC 6238 HMAC-SHA1 TOTP、RFC 4291 `2000::/3` IPv6 + Tailscale IPv4 严格 SSRF 校验、`</head>` 提前截断 HTML Title/Favicon 提取、带剩余字节上限防 DoS 的 CBOR/AuthenticatorData 解析、20+ AAGUID 映射表与 `requireAdmin`/有界 Store 公共原语 |
+| [`packages/server/pb_hooks/ktab_meta.js`](../packages/server/pb_hooks/ktab_meta.js) | `POST /api/ktab/fetch-meta`：`curl --globoff --max-filesize` 逐跳手动重定向 SSRF 校验抓取、高分图标转 Data URI、CF Worker 自动兜底 |
+| [`packages/server/pb_hooks/ktab_passkey.js`](../packages/server/pb_hooks/ktab_passkey.js) | `POST /api/ktab/auth/passkey/{options,register,login}` + 公共 `verifyClientDataChallengeAndOrigin()`（含 `rpIdHash === SHA256(rpId)` 强校验、Origin 回退校验与 `userHandle` 一致性核验）+ 有界单次消费防重放 Store |
+| [`packages/server/pb_hooks/ktab_totp.js`](../packages/server/pb_hooks/ktab_totp.js) | `POST /api/ktab/auth/totp/{setup,verify,disable}` + 未携带 JWT 时强制密码联合校验、6 位码单次消费防重放与连续失败锁定 + `users.totp_enabled` 同步 |
 
 ---
 
@@ -165,6 +163,19 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | `POST /api/ktab/admin/sqlite/download` | 管理员 | 即时生成 SQLite ZIP 快照并通过 `e.fileFS` 流式下载到本地。 |
 | `cronAdd("ktab_webdav_auto_backup", "0 * * * *")` | 服务端定时 | 每小时检查 `enabled && auto_interval_hours > 0`，超过设定间隔自动执行一次 SQLite → WebDAV 快照备份。 |
 
+### 4.5 容器内免 `docker.sock` 在线 OTA 热更新与回滚（仅系统管理员）
+
+增量迁移：[`packages/server/pb_migrations/1700000003_system_update.js`](../packages/server/pb_migrations/1700000003_system_update.js) 创建 `system_update`（全部规则为 `null`，`github_token` 设为 `hidden: true`）。
+
+| 接口 / 任务 | 鉴权 | 核心行为与契约 |
+| --- | --- | --- |
+| `GET /api/ktab/admin/update/status` | 管理员 | 零外部请求返回当前 `bootId`、运行版本、镜像基线版本、`supervised` 状态、`canRollback`、缓存的最新远端 Release 与升级历史。 |
+| `POST /api/ktab/admin/update/config` | 管理员 | 校验并保存 `repo`（默认 `kiliter/ktab`）、`channel`（`stable`/`beta`）、`autoCheck`、`githubProxy`（强制经 `validateSafeUrl` 阻断内网 SSRF）与加密保存 `githubToken`。 |
+| `POST /api/ktab/admin/update/check` | 管理员 | 查询 GitHub Releases API（当匿名 API 触发 `403` 限流时自动回退 `GITHUB_PROXY` + `/releases/latest` 重定向与 `.sha256` 探测），缓存最新可升级包元数据。 |
+| `POST /api/ktab/admin/update/apply` | 管理员 | 并发锁保护下经逐跳防 SSRF 下载 `ktab-ota-vX.Y.Z.tar.gz`（302 跳转至第三方 CDN/S3 自动剥离 `Authorization` 头）、强制核验 SHA-256、拦截 Tar-Slip 与符号链接、原子解压至 `pb_data/ota/releases/<ver>`、调用 `$app.createBackup()` 自动备份 SQLite、写入 `ota/pending.json` 并异步触发 `entrypoint.sh` 原地热切换。 |
+| `POST /api/ktab/admin/update/rollback` | 管理员 | 备份当前 SQLite 后写入回滚 `pending.json`，由 `entrypoint.sh` 热切回上一可用版本（镜像基线或上一版 OTA 目录）。 |
+| `cronAdd("ktab_update_auto_check", "15 */6 * * *")` | 服务端定时 | 每 6 小时在开启 `auto_check` 时异步刷新远端 Release 缓存，绝不在容器启动阶段联网阻塞。 |
+
 ---
 
 ## 五、L3 站点抓取、SSRF 防护与 Cloudflare Worker 兜底
@@ -182,11 +193,11 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 
 ### 5.2 Cloudflare Worker（[`packages/cf-worker/src/index.ts`](../packages/cf-worker/src/index.ts)）
 
-- 配置文件：[`packages/cf-worker/wrangler.toml`](../packages/cf-worker/wrangler.toml)、[`packages/cf-worker/package.json`](../packages/cf-worker/package.json)、[`packages/cf-worker/tsconfig.json`](../packages/cf-worker/tsconfig.json)。
-- **鉴权**：强制 `POST` 且 `X-Ktab-Secret` 经 `timingSafeEqual` 校验，未通过返回 `401`。
-- **逐跳手动重定向 SSRF 防护（`safeFetchWithRedirects`）**：
-  - 严禁使用 `redirect: "follow"`（防止攻击者用公网域名 302 跳转 `http://169.254.169.254/latest/meta-data/` 绕过初始 URL 检查）。
-  - 页面与 Favicon 抓取一律采用 `redirect: "manual"`，最多追踪 `3` 跳；每跳解析 `Location` 后均强制重新执行 `validateSafeUrl()`，一旦命中内网/非法地址或超出跳数上限，立即抛出 `SsrfRedirectError` 返回 **HTTP 400**，绝不向目标地址发起请求或读取响应体。
+- 配置文件：[`packages/cf-worker/wrangler.toml`](../packages/cf-worker/wrangler.toml)、[`packages/cf-worker/package.json`](../packages/cf-worker/package.json)、[`packages/cf-worker/tsconfig.json`](../packages/cf-worker/tsconfig.json)（直接复用 `@ktab/shared` 的 `validateSafePublicUrl`、`extractHtmlMeta` 与 `bytesToBase64`，消除跨包重复逻辑）。
+- **鉴权**：强制 `POST` 且对 `X-Ktab-Secret` 先做 SHA-256 定长摘要再执行常量时间比对（同时消除密钥长度侧信道），未通过返回 `401`。
+- **逐跳手动重定向 SSRF 防护与非 2xx 污染拦截（`safeFetchWithRedirects`）**：
+  - 页面与 Favicon 抓取一律采用 `redirect: "manual"`，最多追踪 `3` 跳（跳转前主动 `res.body?.cancel()` 释放底层连接），每跳均强制重新执行 `validateSafePublicUrl()`；
+  - 对非 `res.ok`（如 `403`/`502` WAF 错误页）直接跳过 HTML `<title>` 提取，防止把 `"403 Forbidden"` 当成书签标题写回客户端；响应流统一通过有界字节读取器限流，防止恶意无 `Content-Length` 大响应打爆 Worker 内存。
 
 ---
 
@@ -198,8 +209,10 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | --- | --- | --- |
 | 所有路径 | `Content-Security-Policy: frame-ancestors 'self' chrome-extension://*` | 允许 Chrome MV3 扩展 iframe 嵌入，阻断第三方网站点击劫持 |
 | 所有路径 | `X-Content-Type-Options: nosniff`<br>`Referrer-Policy: strict-origin-when-cross-origin` | 防止 MIME 嗅探与 Referrer 泄漏 |
+| `/api/files/*` | `Content-Security-Policy: default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox` | 沙箱隔离用户上传的 SVG/图标文件，阻断直接打开附件 URL 时的存储型脚本执行 |
 | `/assets/*`、`/brand-icons/*` | `Cache-Control: public, max-age=31536000, immutable` | 带内容指纹资源与内置品牌图标 1 年强缓存 |
 | `/`、`/index.html`、`/sw.js`、`/manifest.webmanifest` | `Cache-Control: no-cache` | 入口文档与 Service Worker 始终向源站校验更新 |
+| `/version.json` | `Cache-Control: no-store, no-cache, must-revalidate` | 供前端静态资源缓存偏斜检测器读取实时版本指纹（Service Worker 同步跳过拦截） |
 
 ### 6.2 Lucky 反向代理与 SSE 透传要点
 
@@ -207,8 +220,11 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 2. **SSE 实时推送透传**：确保开启 WebSocket/长连接透传、禁用代理响应缓冲（如 `X-Accel-Buffering: no`）并将读超时设为 `>= 3600s`，保证 PocketBase `/api/realtime` `EventStream` 稳定不断连。
 3. 透传 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`。
 
-### 6.3 GitHub Actions 自动化与品牌图标索引脚本
+### 6.3 GitHub Actions 自动化与打包脚本
 
+- **全量多架构 Docker 镜像与 OTA 热更包发版**（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：
+  - 触发：推送 `v*` SemVer 标签（如 `v1.2.8`、`v1.3.0-beta.1`）或手动 `workflow_dispatch`。
+  - 流程：执行全仓单测 `pnpm test` → 构建全包并由 [`scripts/pack-ota-release.mjs`](../scripts/pack-ota-release.mjs) 生成纯 POSIX USTAR 归档 `ktab-ota-v*.tar.gz` + `.sha256` 校验文件及 Chrome 扩展包 → 创建 GitHub Release → 通过 Buildx 构建 `linux/amd64` 与 `linux/arm64` 多架构镜像推送至 `ghcr.io/kiliter/ktab`。
 - **前端与 Hook 增量部署**（[`.github/workflows/deploy-web.yml`](../.github/workflows/deploy-web.yml)）：
   - 触发：`main` 分支涉及 `packages/web/**`、`packages/shared/**`、`packages/server/pb_hooks/**`、`packages/server/pb_migrations/**` 变更，或手动 `workflow_dispatch`（支持 `force_restart` 开关）。
   - 流程：`pnpm install` → `pnpm test` → `pnpm build:shared && pnpm build:web` → `rsync -az --delete packages/web/dist/ <server>:pb_public/`。
@@ -225,17 +241,22 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 ## 七、服务端修改后的必跑自检命令
 
 ```bash
-# 1. 语法校验全部服务端 JS 与脚本
+# 1. 语法校验全部服务端 Shell / JS 与构建脚本
+sh -n packages/server/entrypoint.sh
 node --check packages/server/pb_migrations/1700000001_init_ktab.js
 node --check packages/server/pb_migrations/1700000002_webdav_backup.js
+node --check packages/server/pb_migrations/1700000003_system_update.js
 node --check packages/server/pb_hooks/main.pb.js
 node --check packages/server/pb_hooks/ktab_admin.js
 node --check packages/server/pb_hooks/ktab_webdav.js
+node --check packages/server/pb_hooks/ktab_update.js
 node --check packages/server/pb_hooks/ktab_lib.js
 node --check packages/server/pb_hooks/ktab_meta.js
 node --check packages/server/pb_hooks/ktab_passkey.js
 node --check packages/server/pb_hooks/ktab_totp.js
 node --check scripts/sync-brand-icons.mjs
+node --check scripts/write-version-json.mjs
+node --check scripts/pack-ota-release.mjs
 
 # 2. Cloudflare Worker 严格类型检查
 pnpm --filter @ktab/cf-worker exec tsc --noEmit

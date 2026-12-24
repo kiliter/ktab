@@ -27,6 +27,7 @@ import {
   saveThemeCache,
   saveWebAppUrl,
   toErrorMessage,
+  type ExtensionAuthState,
   type ExtensionThemeCache,
 } from '../storage.js';
 
@@ -40,11 +41,27 @@ const retryBtnEl = document.getElementById('retry-btn') as HTMLButtonElement;
 const cornerConfigBtnEl = document.getElementById('ktab-corner-config') as HTMLButtonElement;
 
 const LOCAL_THEME_MIRROR_KEY = 'ktab_ext_theme_mirror_v1';
+const SAFE_DATA_IMAGE_RE = /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i;
 
 let currentWebAppUrl: string | null = null;
 let isFrameReady = false;
 let cornerHintTimer: number | null = null;
 let offlineWatchdogTimer: number | null = null;
+let lastPaintedThemeSig = '';
+let lastSavedAuthSig = '';
+
+function computeThemeSig(theme?: ExtensionThemeCache): string {
+  if (!theme) return DEFAULT_BG_COLOR;
+  return `${theme.bgColor}|${theme.dominantTone || ''}|${theme.blurThumbDataUrl || ''}`;
+}
+
+function computeAuthSig(auth: ExtensionAuthState | null): string {
+  if (!auth) return 'null';
+  const grpSig = auth.groups
+    .map((g) => `${g.id}:${g.name}:${g.accent || ''}:${g.sortOrder ?? 0}`)
+    .join(',');
+  return `${auth.serverUrl}|${auth.userId}|${auth.token}|${auth.displayName || ''}|${grpSig}`;
+}
 
 function readSyncThemeMirror(): ExtensionThemeCache | undefined {
   try {
@@ -74,16 +91,17 @@ function writeSyncThemeMirror(theme: ExtensionThemeCache): void {
   }
 }
 
-// Synchronous 0ms anti-flash paint on first frame before async chrome.storage.local resolves
-paintAntiFlashBackdrop(readSyncThemeMirror());
-
 function paintAntiFlashBackdrop(theme?: ExtensionThemeCache): void {
+  const sig = computeThemeSig(theme);
+  if (sig === lastPaintedThemeSig) return;
+  lastPaintedThemeSig = sig;
+
   const bgColor = theme?.bgColor || DEFAULT_BG_COLOR;
   document.documentElement.style.backgroundColor = bgColor;
   document.body.style.backgroundColor = bgColor;
   backdropEl.style.backgroundColor = bgColor;
 
-  if (theme?.blurThumbDataUrl && theme.blurThumbDataUrl.startsWith('data:image/')) {
+  if (theme?.blurThumbDataUrl && SAFE_DATA_IMAGE_RE.test(theme.blurThumbDataUrl)) {
     backdropEl.style.backgroundImage = `url("${theme.blurThumbDataUrl}")`;
     backdropEl.classList.remove('plain');
   } else {
@@ -91,6 +109,9 @@ function paintAntiFlashBackdrop(theme?: ExtensionThemeCache): void {
     backdropEl.classList.add('plain');
   }
 }
+
+// Synchronous 0ms anti-flash paint on first frame before async chrome.storage.local resolves
+paintAntiFlashBackdrop(readSyncThemeMirror());
 
 function clearWatchdogs(): void {
   if (cornerHintTimer !== null) {
@@ -131,7 +152,6 @@ function loadIframe(url: string): void {
   cornerConfigBtnEl.classList.remove('visible');
   hideOverlay();
 
-  // Assign iframe src without focusing it so Chrome Omnibox keeps focus on newtab open
   frameEl.src = url;
 
   cornerHintTimer = window.setTimeout(() => {
@@ -144,14 +164,14 @@ function loadIframe(url: string): void {
     if (!isFrameReady) {
       showOverlay(
         `暂时未能连接到 ${url}。请确认服务已启动、证书有效，或在下方更换 ktab 访问地址。`,
-        true,
+        true
       );
     }
   }, 8500);
 }
 
 function postToFrame(
-  message: KtabFetchFaviconResMessage | KtabCaptureTabResMessage | KtabListTabsResMessage,
+  message: KtabFetchFaviconResMessage | KtabCaptureTabResMessage | KtabListTabsResMessage
 ): void {
   if (!frameEl.contentWindow || !currentWebAppUrl) return;
   const targetOrigin = extractOrigin(currentWebAppUrl);
@@ -180,7 +200,10 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
     case BRIDGE_MESSAGE_TYPES.AUTH_SYNC: {
       const p = msg.payload;
       if (!p.token || !p.userId) {
-        await saveAuthState(null);
+        if (lastSavedAuthSig !== 'null') {
+          lastSavedAuthSig = 'null';
+          await saveAuthState(null);
+        }
       } else {
         const candidateServerUrl = p.serverUrl ? p.serverUrl.trim() : currentWebAppUrl;
         const validatedServerUrl =
@@ -190,7 +213,7 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
         if (!validatedServerUrl) {
           return;
         }
-        await saveAuthState({
+        const nextAuth: ExtensionAuthState = {
           serverUrl: validatedServerUrl,
           token: p.token,
           userId: p.userId,
@@ -198,7 +221,12 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
           displayName: p.displayName,
           groups: Array.isArray(p.groups) ? p.groups : [],
           syncedAtMs: Date.now(),
-        });
+        };
+        const nextSig = computeAuthSig(nextAuth);
+        if (nextSig !== lastSavedAuthSig) {
+          lastSavedAuthSig = nextSig;
+          await saveAuthState(nextAuth);
+        }
       }
       return;
     }
@@ -210,9 +238,12 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
         dominantTone: msg.payload.dominantTone,
         updatedAtMs: Date.now(),
       };
+      const prevSig = lastPaintedThemeSig;
       paintAntiFlashBackdrop(nextTheme);
-      writeSyncThemeMirror(nextTheme);
-      await saveThemeCache(nextTheme);
+      if (computeThemeSig(nextTheme) !== prevSig) {
+        writeSyncThemeMirror(nextTheme);
+        await saveThemeCache(nextTheme);
+      }
       return;
     }
 
@@ -245,7 +276,7 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
             source: res?.source,
             error: res?.error,
           },
-        }),
+        })
       );
       return;
     }
@@ -275,7 +306,7 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
             faviconDataUrl: res?.faviconDataUrl,
             error: res?.error,
           },
-        }),
+        })
       );
       return;
     }
@@ -304,7 +335,7 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
             tabs: res?.tabs ?? [],
             error: res?.error,
           },
-        }),
+        })
       );
       return;
     }
@@ -364,14 +395,13 @@ document.querySelectorAll<HTMLButtonElement>('.chip[data-url]').forEach((chip) =
 
 async function bootstrap(): Promise<void> {
   const state = await readExtensionState();
+  lastSavedAuthSig = computeAuthSig(state.auth ?? null);
 
-  // 1. Reconcile 0ms anti-flash backdrop from chrome.storage.local before iframe finishes loading
-  if (state.theme) {
+  if (state.theme && computeThemeSig(state.theme) !== lastPaintedThemeSig) {
     paintAntiFlashBackdrop(state.theme);
     writeSyncThemeMirror(state.theme);
   }
 
-  // 2. Load configured ktab webAppUrl or fall back cleanly to setup overlay
   const resolvedUrl = state.webAppUrl || state.auth?.serverUrl;
   if (resolvedUrl) {
     loadIframe(resolvedUrl);

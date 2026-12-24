@@ -69,7 +69,23 @@ jobs:
             fi
           fi
 
+      - name: Check optional SSH deploy target secrets
+        id: target
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          if [ -n "${DEPLOY_HOST}" ] && [ -n "${DEPLOY_SSH_KEY}" ] && [ -n "${DEPLOY_USER}" ] && [ -n "${DEPLOY_PATH}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SSH deploy secrets not configured; skipping direct rsync deploy (use Docker/OTA release instead)."
+          fi
+
       - name: Configure SSH key
+        if: steps.target.outputs.enabled == 'true'
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -83,6 +99,7 @@ jobs:
           ssh-keyscan -p "$PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
 
       - name: Rsync Web PWA dist to pb_public (zero container restart)
+        if: steps.target.outputs.enabled == 'true'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
@@ -97,7 +114,7 @@ jobs:
             "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/pb_public/"
 
       - name: Sync pb_hooks & pb_migrations and restart PocketBase (only if changed)
-        if: steps.changes.outputs.backend_changed == 'true'
+        if: steps.target.outputs.enabled == 'true' && steps.changes.outputs.backend_changed == 'true'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}

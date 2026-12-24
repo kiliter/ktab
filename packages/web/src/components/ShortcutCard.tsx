@@ -1,15 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { defaultAnimateLayoutChanges, useSortable } from '@dnd-kit/sortable';
+import {
+  defaultAnimateLayoutChanges,
+  useSortable,
+  type AnimateLayoutChanges,
+} from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Pencil } from 'lucide-react';
+import { useTimeoutRef } from '../hooks/useTimeoutRef';
 import type { BookmarkItem, ProjectEnvItem } from '../types';
+import { copyTextToClipboard, isEditableTarget } from '../utils/browserIo';
 import type { WallpaperTone } from '../utils/wallpaperTone';
 import { BookmarkIcon } from './BookmarkIcon';
 import { EnvHudPopover, type PopoverCoords } from './EnvHudPopover';
 
 interface Props {
   item: BookmarkItem;
-  index: number;
   compact: boolean;
   vividHover: boolean;
   wallpaperTone: WallpaperTone;
@@ -18,6 +23,9 @@ interface Props {
   onLaunch: (title: string, url: string, badge?: string) => void;
   onTileContextMenu: (e: React.MouseEvent, item: BookmarkItem) => void;
 }
+
+const ANIMATE_LAYOUT_CHANGES: AnimateLayoutChanges = (args) =>
+  defaultAnimateLayoutChanges({ ...args, wasDragging: true });
 
 /** Pure presentational floating overlay for silky 0ms-lag DragOverlay (zero corner badges/dots) */
 export const DragOverlayTile: React.FC<{
@@ -28,29 +36,29 @@ export const DragOverlayTile: React.FC<{
   const isDarkWp = wallpaperTone === 'dark';
   return (
     <div
-      data-dark-wp={isDarkWp ? 'true' : 'false'}
       style={{ transform: 'rotate(2.2deg) scale(1.06)' }}
-      className={`drag-overlay-tile cursor-grabbing select-none flex flex-col items-center justify-center gap-2 text-center ${
-        compact ? 'h-[88px] px-2.5 py-2' : 'h-[96px] px-2.5 py-2.5'
-      }`}
+      className="cursor-grabbing select-none flex flex-col items-center text-center"
     >
-      <div className="relative z-10 scale-110">
+      <div
+        data-dark-wp={isDarkWp ? 'true' : 'false'}
+        className={`drag-overlay-tile flex items-center justify-center ${
+          compact ? 'w-[50px] h-[50px] rounded-[14px]' : 'w-[58px] h-[58px] rounded-[16px]'
+        }`}
+      >
         <BookmarkIcon
           iconType={item.iconType}
           iconValue={item.iconValue}
           accentColor={item.accentColor}
-          size={compact ? 'sm' : 'md'}
+          size={compact ? 'md' : 'tile'}
         />
       </div>
 
-      <div className="relative z-10 w-full">
-        <div
-          className={`font-display font-semibold text-[11.5px] truncate leading-tight ${
-            isDarkWp ? 'text-[#FAF6EE]' : 'text-[#1C1917]'
-          }`}
-        >
-          {item.title}
-        </div>
+      <div
+        className={`mt-1.5 max-w-[92px] px-1 font-display font-semibold text-[11.5px] truncate leading-tight ${
+          isDarkWp ? 'tile-label-dark' : 'tile-label-light'
+        }`}
+      >
+        {item.title}
       </div>
     </div>
   );
@@ -77,18 +85,21 @@ const ShortcutCardInner: React.FC<Props> = ({
     isDragging,
   } = useSortable({
     id: item.id,
-    animateLayoutChanges: (args) =>
-      defaultAnimateLayoutChanges({ ...args, wasDragging: true }),
+    animateLayoutChanges: ANIMATE_LAYOUT_CHANGES,
   });
 
-  const outerRef = useRef<HTMLDivElement>(null);
+  const outerRef = useRef<HTMLDivElement | null>(null);
   const tileRef = useRef<HTMLDivElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const rafIdRef = useRef<number | null>(null);
-  const pointerPosRef = useRef<{ clientX: number; clientY: number }>({ clientX: 0, clientY: 0 });
-  const closeTimerRef = useRef<number | null>(null);
-  const launchTimerRef = useRef<number | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
+  const pointerPosRef = useRef<{ clientX: number; clientY: number }>({
+    clientX: 0,
+    clientY: 0,
+  });
+
+  const closeTimer = useTimeoutRef();
+  const launchTimer = useTimeoutRef();
+  const copyTimer = useTimeoutRef();
 
   const [envDockOpen, setEnvDockOpen] = useState(false);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
@@ -99,6 +110,14 @@ const ShortcutCardInner: React.FC<Props> = ({
   const isMultiEnv = envs.length > 0;
   const isDarkWp = wallpaperTone === 'dark';
 
+  const setCombinedRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setNodeRef(node);
+      outerRef.current = node;
+    },
+    [setNodeRef]
+  );
+
   const cancelPendingRaf = useCallback(() => {
     if (rafIdRef.current !== null) {
       window.cancelAnimationFrame(rafIdRef.current);
@@ -106,43 +125,36 @@ const ShortcutCardInner: React.FC<Props> = ({
     }
   }, []);
 
-  useEffect(() => {
-    return () => {
-      cancelPendingRaf();
-      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
-      if (launchTimerRef.current) window.clearTimeout(launchTimerRef.current);
-      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
-    };
-  }, [cancelPendingRaf]);
+  useEffect(() => cancelPendingRaf, [cancelPendingRaf]);
 
   const computePopoverCoords = useCallback(
-    (cachedRect?: DOMRect | null) => {
-      const rect =
-        cachedRect ??
-        outerRef.current?.getBoundingClientRect() ??
-        tileRef.current?.getBoundingClientRect();
-      if (!rect) return;
+    (outerRectArg?: DOMRect | null, tileRectArg?: DOMRect | null) => {
+      const tileRect = tileRectArg ?? tileRef.current?.getBoundingClientRect() ?? null;
+      const outerRect = outerRectArg ?? outerRef.current?.getBoundingClientRect() ?? tileRect;
+      if (!outerRect) return;
 
+      const anchorRect = tileRect ?? outerRect;
       const popW = 266;
       const estH = Math.min(392, 52 + envs.length * 54);
       const gap = 14;
 
-      const cardCenterX = rect.left + rect.width / 2;
+      const cardCenterX = anchorRect.left + anchorRect.width / 2;
       let left = cardCenterX - popW / 2;
       left = Math.max(12, Math.min(left, window.innerWidth - popW - 12));
       const tetherOffsetX = Math.max(24, Math.min(popW - 24, cardCenterX - left));
 
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const openAbove = spaceBelow < estH + 20 && rect.top > spaceBelow;
-      const availableSpace = openAbove ? rect.top : spaceBelow;
+      const spaceBelow = window.innerHeight - outerRect.bottom;
+      const openAbove = spaceBelow < estH + 20 && anchorRect.top > spaceBelow;
+      const availableSpace = openAbove ? anchorRect.top : spaceBelow;
       const maxListHeight = Math.min(340, Math.max(140, Math.floor(availableSpace - 64)));
 
       setCoords({
         left,
-        top: openAbove ? undefined : rect.bottom + gap,
-        bottom: openAbove ? window.innerHeight - rect.top + gap : undefined,
+        top: openAbove ? undefined : outerRect.bottom + gap,
+        bottom: openAbove ? window.innerHeight - anchorRect.top + gap : undefined,
         width: popW,
         tetherOffsetX,
+        tetherLength: gap,
         placement: openAbove ? 'top' : 'bottom',
         maxListHeight,
       });
@@ -154,7 +166,10 @@ const ShortcutCardInner: React.FC<Props> = ({
     if (isDragging || isAnyDragging) {
       cancelPendingRaf();
       rectRef.current = null;
-      if (tileRef.current) tileRef.current.style.transform = '';
+      if (tileRef.current) {
+        delete tileRef.current.dataset.tracking;
+        tileRef.current.style.transform = '';
+      }
       setEnvDockOpen(false);
     }
   }, [isDragging, isAnyDragging, cancelPendingRaf]);
@@ -163,29 +178,24 @@ const ShortcutCardInner: React.FC<Props> = ({
     (env: ProjectEnvItem) => {
       onLaunch(`${item.title} · ${env.label}`, env.url, env.label);
       setLaunchedEnvId(env.id);
-      if (launchTimerRef.current) window.clearTimeout(launchTimerRef.current);
-      launchTimerRef.current = window.setTimeout(() => {
-        launchTimerRef.current = null;
+      launchTimer.schedule(() => {
         setLaunchedEnvId((curr) => (curr === env.id ? null : curr));
       }, 650);
     },
-    [item.title, onLaunch]
+    [item.title, onLaunch, launchTimer]
   );
 
-  // While HUD dock is open: support instant 1~9 keyboard turbo-launch + Esc close!
+  // While HUD dock is open: support instant 1~9 keyboard turbo-launch, Esc close, and scroll/resize auto-close
   useEffect(() => {
     if (!envDockOpen) return;
-    const onResize = () => setEnvDockOpen(false);
-    const onKey = (e: KeyboardEvent) => {
+    const onViewportShift = (e: Event) => {
+      // 忽略多环境列表自身的内部纵向滚动
       const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (target && target.closest?.('.env-hud-dock')) return;
+      setEnvDockOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
       if (e.key === 'Escape') {
         setEnvDockOpen(false);
         return;
@@ -199,37 +209,34 @@ const ShortcutCardInner: React.FC<Props> = ({
         }
       }
     };
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', onViewportShift);
+    window.addEventListener('scroll', onViewportShift, true);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onViewportShift);
+      window.removeEventListener('scroll', onViewportShift, true);
       window.removeEventListener('keydown', onKey);
     };
   }, [envDockOpen, envs, triggerEnvLaunch]);
 
-  const keepEnvDockOpen = useCallback(() => {
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-  }, []);
+  const keepEnvDockOpen = closeTimer.clear;
 
   const scheduleCloseEnvDock = useCallback(() => {
-    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      setEnvDockOpen(false);
-    }, 180);
-  }, []);
+    closeTimer.schedule(() => setEnvDockOpen(false), 180);
+  }, [closeTimer]);
 
   const handleCardMouseEnter = () => {
     if (isDragging || isAnyDragging) return;
-    const rect = outerRef.current?.getBoundingClientRect() ?? null;
-    rectRef.current = rect;
-
-    if (!isMultiEnv) return;
+    if (!isMultiEnv) {
+      // 单环境卡片延迟到真正 mousemove 时才惰性读取 getBoundingClientRect，横扫网格 0 同步回流
+      rectRef.current = null;
+      return;
+    }
+    const tileRect = tileRef.current?.getBoundingClientRect() ?? null;
+    const outerRect = outerRef.current?.getBoundingClientRect() ?? tileRect;
+    rectRef.current = tileRect;
     keepEnvDockOpen();
-    computePopoverCoords(rect);
+    computePopoverCoords(outerRect, tileRect);
     setEnvDockOpen(true);
   };
 
@@ -237,7 +244,8 @@ const ShortcutCardInner: React.FC<Props> = ({
     if (isDragging || isAnyDragging) return;
     if (!outerRef.current?.contains(e.target as Node)) return;
     if (!rectRef.current) {
-      rectRef.current = outerRef.current.getBoundingClientRect();
+      rectRef.current =
+        tileRef.current?.getBoundingClientRect() ?? outerRef.current.getBoundingClientRect();
     }
     pointerPosRef.current.clientX = e.clientX;
     pointerPosRef.current.clientY = e.clientY;
@@ -249,6 +257,10 @@ const ShortcutCardInner: React.FC<Props> = ({
       const rect = rectRef.current;
       if (!visualEl || !rect) return;
 
+      if (visualEl.dataset.tracking !== 'true') {
+        visualEl.dataset.tracking = 'true';
+      }
+
       const x = Math.max(0, Math.min(rect.width, pointerPosRef.current.clientX - rect.left));
       const y = Math.max(0, Math.min(rect.height, pointerPosRef.current.clientY - rect.top));
       visualEl.style.setProperty('--mx', `${x}px`);
@@ -256,12 +268,12 @@ const ShortcutCardInner: React.FC<Props> = ({
 
       const px = x / rect.width;
       const py = y / rect.height;
-      const tiltMax = vividHover ? 14 : 8;
-      const liftY = vividHover ? -8 : -4;
-      const scaleVal = vividHover ? 1.065 : 1.025;
+      const tiltMax = vividHover ? 15 : 8;
+      const liftY = vividHover ? -6 : -3;
+      const scaleVal = vividHover ? 1.08 : 1.035;
       const rotY = (px - 0.5) * tiltMax * 2;
       const rotX = (0.5 - py) * tiltMax * 2;
-      visualEl.style.transform = `perspective(580px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(${liftY}px) scale(${scaleVal})`;
+      visualEl.style.transform = `perspective(520px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(${liftY}px) scale(${scaleVal})`;
     });
   };
 
@@ -269,21 +281,22 @@ const ShortcutCardInner: React.FC<Props> = ({
     cancelPendingRaf();
     rectRef.current = null;
     if (tileRef.current) {
+      // 移除 data-tracking 恢复 260ms 弹性回正过渡
+      delete tileRef.current.dataset.tracking;
       tileRef.current.style.transform = '';
     }
     scheduleCloseEnvDock();
   };
 
-  const handleCopy = useCallback((e: React.MouseEvent, url: string, key: string) => {
-    e.stopPropagation();
-    navigator.clipboard?.writeText(url).catch(() => {});
-    setCopiedKey(key);
-    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopiedKey(null);
-    }, 1300);
-  }, []);
+  const handleCopy = useCallback(
+    (e: React.MouseEvent, url: string, key: string) => {
+      e.stopPropagation();
+      copyTextToClipboard(url);
+      setCopiedKey(key);
+      copyTimer.schedule(() => setCopiedKey(null), 1300);
+    },
+    [copyTimer]
+  );
 
   const style: React.CSSProperties = {
     transform: CSS.Translate.toString(transform),
@@ -293,31 +306,14 @@ const ShortcutCardInner: React.FC<Props> = ({
 
   return (
     <div
-      ref={(node) => {
-        setNodeRef(node);
-        outerRef.current = node;
-      }}
+      ref={setCombinedRef}
       style={style}
       onMouseEnter={handleCardMouseEnter}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
-      className="tile-hit-zone group relative"
+      className="tile-hit-zone group relative flex flex-col items-center"
     >
-      {isDragging && (
-        <div
-          aria-hidden="true"
-          className={`absolute inset-0 rounded-[18px] border-2 border-dashed flex items-center justify-center pointer-events-none ${
-            isDarkWp
-              ? 'border-[#D4AF37]/75 bg-[#171614]/80'
-              : 'border-[#C89E42]/75 bg-[#FAF4E8]/85'
-          }`}
-        >
-          <div className="w-2 h-2 rounded-full bg-[#D4AF37]" />
-        </div>
-      )}
-
       <div
-        ref={tileRef}
         {...attributes}
         {...listeners}
         onContextMenu={(e) => {
@@ -330,48 +326,68 @@ const ShortcutCardInner: React.FC<Props> = ({
           if (isDragging || isAnyDragging) return;
           onLaunch(item.title, item.url);
         }}
-        className={`tech-tile cursor-pointer active:cursor-grabbing select-none relative overflow-hidden touch-none flex flex-col items-center justify-center gap-2 text-center ${
-          compact ? 'h-[88px] px-2.5 py-2' : 'h-[96px] px-2.5 py-2.5'
-        } ${isDragging ? 'opacity-0 pointer-events-none' : ''}`}
+        className="cursor-pointer active:cursor-grabbing select-none touch-none flex flex-col items-center text-center"
       >
-        <div className="hud-corners" />
-        <div className="tile-hover-sheen" />
+        <div className="relative">
+          {isDragging && (
+            <div
+              aria-hidden="true"
+              className={`absolute inset-0 border-2 border-dashed flex items-center justify-center pointer-events-none ${
+                compact ? 'rounded-[14px]' : 'rounded-[16px]'
+              } ${
+                isDarkWp
+                  ? 'border-[#D4AF37]/75 bg-[#171614]/80'
+                  : 'border-[#C89E42]/75 bg-[#FAF4E8]/85'
+              }`}
+            >
+              <div className="w-2 h-2 rounded-full bg-[#D4AF37]" />
+            </div>
+          )}
 
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            setEnvDockOpen(false);
-            onEdit(item);
-          }}
-          title="编辑快捷方式与环境"
-          className={`absolute top-2 right-2 z-20 w-4.5 h-4.5 rounded-md border flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all shadow-xs cursor-pointer ${
-            isDarkWp
-              ? 'bg-[#26231D] hover:bg-[#322D23] border-[#C6AC7A]/40 text-[#DFC695] hover:text-white'
-              : 'bg-[#FFFEFC] hover:bg-[#FAF6EC] border-[#DFD2B8] text-[#8E7347] hover:border-[#B89A62] hover:text-[#221F1C]'
-          }`}
-        >
-          <Pencil className="w-2.5 h-2.5" />
-        </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setEnvDockOpen(false);
+              onEdit(item);
+            }}
+            title="编辑快捷方式与环境"
+            className={`absolute -top-1.5 -right-1.5 z-30 w-4.5 h-4.5 rounded-full border flex items-center justify-center opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 transition-all shadow-xs cursor-pointer ${
+              isDarkWp
+                ? 'bg-[#26231D] hover:bg-[#322D23] border-[#C6AC7A]/55 text-[#DFC695] hover:text-white'
+                : 'bg-[#FFFEFC] hover:bg-[#FAF6EC] border-[#D8C7A6] text-[#8E7347] hover:border-[#B89A62] hover:text-[#221F1C]'
+            } ${isDragging ? '!opacity-0 pointer-events-none' : ''}`}
+          >
+            <Pencil className="w-2.5 h-2.5" />
+          </button>
 
-        <div className="relative z-10 icon-3d-lift">
-          <BookmarkIcon
-            iconType={item.iconType}
-            iconValue={item.iconValue}
-            accentColor={item.accentColor}
-            size={compact ? 'sm' : 'md'}
-          />
+          <div
+            ref={tileRef}
+            className={`tech-tile relative overflow-hidden flex items-center justify-center ${
+              compact ? 'w-[50px] h-[50px] rounded-[14px]' : 'w-[58px] h-[58px] rounded-[16px]'
+            } ${isDragging ? 'opacity-0 pointer-events-none' : ''}`}
+          >
+            <div className="hud-corners" />
+            <div className="tile-hover-sheen" />
+
+            <div className="relative z-10 icon-3d-lift">
+              <BookmarkIcon
+                iconType={item.iconType}
+                iconValue={item.iconValue}
+                accentColor={item.accentColor}
+                size={compact ? 'md' : 'tile'}
+              />
+            </div>
+          </div>
         </div>
 
-        <div className="relative z-10 w-full">
-          <div
-            className={`font-display font-semibold text-[11.5px] truncate leading-tight ${
-              isDarkWp ? 'text-[#FAF6EE]' : 'text-[#1C1917]'
-            }`}
-          >
-            {item.title}
-          </div>
+        <div
+          className={`mt-1.5 max-w-[92px] px-1 font-display font-semibold text-[11.5px] truncate leading-tight transition-colors ${
+            isDragging ? 'opacity-0' : ''
+          } ${isDarkWp ? 'tile-label-dark' : 'tile-label-light'}`}
+        >
+          {item.title}
         </div>
       </div>
 
@@ -381,6 +397,7 @@ const ShortcutCardInner: React.FC<Props> = ({
           envs={envs}
           coords={coords}
           isDarkWp={isDarkWp}
+          vividHover={vividHover}
           launchedEnvId={launchedEnvId}
           copiedKey={copiedKey}
           onKeepOpen={keepEnvDockOpen}

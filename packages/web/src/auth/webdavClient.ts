@@ -1,6 +1,12 @@
 /**
  * Admin-only SQLite -> WebDAV backup API client for PocketBase `/api/ktab/admin/webdav/*`.
  */
+import {
+  ktabFetchJson,
+  ktabRequestJson,
+  normalizeServerUrl,
+} from '../api/ktabHttpClient.ts';
+import { triggerBlobDownload } from '../utils/browserIo.ts';
 
 export interface WebdavBackupHistoryEntry {
   fileName: string;
@@ -29,25 +35,16 @@ export interface WebdavBackupConfig {
   dbSizeBytes: number;
 }
 
-function normalizeBase(serverUrl: string): string {
-  return serverUrl.trim().replace(/\/+$/, '');
-}
-
 export async function fetchWebdavConfig(
   serverUrl: string,
   token: string
 ): Promise<WebdavBackupConfig> {
-  const res = await fetch(`${normalizeBase(serverUrl)}/api/ktab/admin/webdav/config`, {
-    method: 'GET',
-    headers: { Authorization: token },
-  });
-  const data = (await res.json().catch(() => null)) as
-    | (WebdavBackupConfig & { message?: string })
-    | null;
-  if (!res.ok || !data) {
-    throw new Error(data?.message || `读取 WebDAV 配置失败 (HTTP ${res.status})`);
-  }
-  return data;
+  return ktabRequestJson<WebdavBackupConfig>(
+    serverUrl,
+    '/api/ktab/admin/webdav/config',
+    '读取 WebDAV 配置失败',
+    { method: 'GET', token }
+  );
 }
 
 export async function saveWebdavConfig(
@@ -63,20 +60,16 @@ export async function saveWebdavConfig(
     keepLocalCount: number;
   }
 ): Promise<{ message: string; config: WebdavBackupConfig }> {
-  const res = await fetch(`${normalizeBase(serverUrl)}/api/ktab/admin/webdav/config`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: token,
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => null)) as {
+  const { ok, status, data } = await ktabFetchJson<{
     message?: string;
     config?: WebdavBackupConfig;
-  } | null;
-  if (!res.ok || !data?.config) {
-    throw new Error(data?.message || `保存 WebDAV 配置失败 (HTTP ${res.status})`);
+  }>(serverUrl, '/api/ktab/admin/webdav/config', {
+    method: 'POST',
+    token,
+    body: payload,
+  });
+  if (!ok || !data?.config) {
+    throw new Error(data?.message || `保存 WebDAV 配置失败 (HTTP ${status})`);
   }
   return { message: data.message || '配置已保存', config: data.config };
 }
@@ -86,21 +79,17 @@ export async function testWebdavConnection(
   token: string,
   draft: { url: string; username: string; password?: string }
 ): Promise<{ ok: boolean; httpCode: number; message: string }> {
-  const res = await fetch(`${normalizeBase(serverUrl)}/api/ktab/admin/webdav/test`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: token,
-    },
-    body: JSON.stringify(draft),
-  });
-  const data = (await res.json().catch(() => null)) as {
+  const { status, data } = await ktabFetchJson<{
     ok?: boolean;
     httpCode?: number;
     message?: string;
-  } | null;
+  }>(serverUrl, '/api/ktab/admin/webdav/test', {
+    method: 'POST',
+    token,
+    body: draft,
+  });
   if (!data) {
-    throw new Error(`测试请求失败 (HTTP ${res.status})`);
+    throw new Error(`测试请求失败 (HTTP ${status})`);
   }
   return {
     ok: Boolean(data.ok),
@@ -119,23 +108,19 @@ export async function triggerWebdavBackup(
   message: string;
   config?: WebdavBackupConfig;
 }> {
-  const res = await fetch(`${normalizeBase(serverUrl)}/api/ktab/admin/webdav/backup`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: token,
-    },
-    body: JSON.stringify({}),
-  });
-  const data = (await res.json().catch(() => null)) as {
+  const { status, data } = await ktabFetchJson<{
     ok?: boolean;
     fileName?: string;
     sizeBytes?: number;
     message?: string;
     config?: WebdavBackupConfig;
-  } | null;
+  }>(serverUrl, '/api/ktab/admin/webdav/backup', {
+    method: 'POST',
+    token,
+    body: {},
+  });
   if (!data) {
-    throw new Error(`触发 SQLite WebDAV 备份失败 (HTTP ${res.status})`);
+    throw new Error(`触发 SQLite WebDAV 备份失败 (HTTP ${status})`);
   }
   return {
     ok: Boolean(data.ok),
@@ -150,7 +135,7 @@ export async function downloadSqliteBackup(
   serverUrl: string,
   token: string
 ): Promise<string> {
-  const res = await fetch(`${normalizeBase(serverUrl)}/api/ktab/admin/sqlite/download`, {
+  const res = await fetch(`${normalizeServerUrl(serverUrl)}/api/ktab/admin/sqlite/download`, {
     method: 'POST',
     headers: { Authorization: token },
   });
@@ -162,11 +147,6 @@ export async function downloadSqliteBackup(
   const match = cd.match(/filename="?([^";]+)"?/i);
   const fileName = match?.[1] || `ktab-sqlite-${Date.now()}.zip`;
   const blob = await res.blob();
-  const objectUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = objectUrl;
-  a.download = fileName;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  triggerBlobDownload(blob, fileName);
   return fileName;
 }

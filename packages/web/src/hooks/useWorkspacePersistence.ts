@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_APPEARANCE,
   EMPTY_SECURITY,
@@ -11,6 +11,7 @@ import {
   hydrateWorkspaceFromDb,
   readFastSnapshot,
   saveWorkspaceToDb,
+  type DirtyStoreFlags,
   type LocalWorkspaceSnapshot,
 } from '../db/localDb';
 import type {
@@ -24,16 +25,13 @@ import type {
 } from '../types';
 
 export function withInitialOrders<T extends { sortOrder?: number }>(list: T[]): T[] {
-  return list.map((item, idx) => ({
-    ...item,
-    sortOrder: item.sortOrder ?? (idx + 1) * 1000,
-  }));
+  return list.map((item, idx) =>
+    item.sortOrder !== undefined ? item : { ...item, sortOrder: (idx + 1) * 1000 }
+  );
 }
 
 /**
- * Detects legacy hardcoded mock snapshots left over from pre-v1.2 demo builds
- * (e.g. fake kevin@ktab.dev offline session without a real PB token, or fake ktabbm000000001 seed items)
- * so upgrading users immediately get a clean real-backend workspace instead of stale mock data.
+ * Detects legacy hardcoded mock snapshots left over from pre-v1.2 demo builds.
  */
 function isLegacyMockSnapshot(snap: Partial<LocalWorkspaceSnapshot> | null): boolean {
   if (!snap) return false;
@@ -94,6 +92,7 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
   const [dbHydrated, setDbHydrated] = useState(false);
 
   const persistTimerRef = useRef<number | null>(null);
+  const lastSavedSnapRef = useRef<LocalWorkspaceSnapshot | null>(null);
   const onHydratedRef = useRef(onHydrated);
   onHydratedRef.current = onHydrated;
 
@@ -119,6 +118,35 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
     activeGroupId,
     settingsUpdatedAtMs,
   };
+
+  const commitDiffPersistence = useCallback(() => {
+    const current = latestSnapshotRef.current;
+    const prev = lastSavedSnapRef.current;
+    lastSavedSnapRef.current = current;
+
+    if (!prev) {
+      void saveWorkspaceToDb(current);
+      return;
+    }
+
+    const dirty: DirtyStoreFlags = {
+      groups: prev.groups !== current.groups,
+      bookmarks: prev.bookmarks !== current.bookmarks,
+      wallpapers: prev.wallpapers !== current.wallpapers,
+      settings:
+        prev.appearance !== current.appearance ||
+        prev.engines !== current.engines ||
+        prev.userSession !== current.userSession ||
+        prev.security !== current.security ||
+        prev.activeGroupId !== current.activeGroupId ||
+        prev.settingsUpdatedAtMs !== current.settingsUpdatedAtMs,
+    };
+
+    if (!dirty.groups && !dirty.bookmarks && !dirty.wallpapers && !dirty.settings) {
+      return;
+    }
+    void saveWorkspaceToDb(current, dirty);
+  }, []);
 
   // Async full hydration from IndexedDB (purging legacy pre-v1.2 mock snapshots automatically)
   useEffect(() => {
@@ -154,7 +182,9 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
         }
       })
       .finally(() => {
-        if (!cancelled) setDbHydrated(true);
+        if (!cancelled) {
+          setDbHydrated(true);
+        }
       });
 
     return () => {
@@ -162,13 +192,13 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
     };
   }, []);
 
-  // Debounced (500ms) persistence to IndexedDB + fast snapshot AFTER hydration completes
+  // Debounced (500ms) differential persistence to IndexedDB + fast snapshot AFTER hydration completes
   useEffect(() => {
     if (!dbHydrated) return;
     if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
       persistTimerRef.current = null;
-      void saveWorkspaceToDb(latestSnapshotRef.current);
+      commitDiffPersistence();
     }, 500);
     return () => {
       if (persistTimerRef.current) {
@@ -187,6 +217,7 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
     security,
     activeGroupId,
     settingsUpdatedAtMs,
+    commitDiffPersistence,
   ]);
 
   // Flush pending debounced write on pagehide
@@ -195,12 +226,12 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
       if (dbHydrated && persistTimerRef.current !== null) {
         window.clearTimeout(persistTimerRef.current);
         persistTimerRef.current = null;
-        void saveWorkspaceToDb(latestSnapshotRef.current);
+        commitDiffPersistence();
       }
     };
     window.addEventListener('pagehide', flushPending);
     return () => window.removeEventListener('pagehide', flushPending);
-  }, [dbHydrated]);
+  }, [dbHydrated, commitDiffPersistence]);
 
   // Keep activeGroupId valid whenever groups change
   useEffect(() => {
@@ -209,8 +240,9 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
     }
   }, [groups, activeGroupId]);
 
-  const resetAllWorkspaceData = async () => {
+  const resetAllWorkspaceData = useCallback(async () => {
     await clearAllLocalData();
+    lastSavedSnapRef.current = null;
     const freshGroup = createDefaultGroup();
     setGroups([freshGroup]);
     setBookmarks([]);
@@ -221,7 +253,7 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
     setSecurity(EMPTY_SECURITY);
     setActiveGroupId(freshGroup.id);
     setSettingsUpdatedAtMs(0);
-  };
+  }, []);
 
   return {
     groups,
@@ -242,6 +274,7 @@ export function useWorkspacePersistence(onHydrated?: () => void) {
     setSettingsUpdatedAtMs,
     activeGroupId,
     setActiveGroupId,
+    dbHydrated,
     latestSnapshotRef,
     resetAllWorkspaceData,
   };

@@ -9,18 +9,13 @@ export type {
   GroupRecord,
   IconSourceTag,
   IconType,
-  OutboxMutation,
-  OutboxOperation,
   PasskeyDevice,
-  PbCollectionName,
   ProjectEnvItem,
   ProjectEnvTone,
   SecuritySettings,
-  SyncCollectionName,
   SyncEntity,
   SyncLogEntry,
   UserSession as SharedUserSession,
-  UserSettingsRecord,
   WallpaperGalleryItem,
   WallpaperPresetId,
   WallpaperRecord,
@@ -28,7 +23,14 @@ export type {
 
 export { PB_COLLECTIONS } from '@ktab/shared';
 
-import type { UserSession as SharedUserSession } from '@ktab/shared';
+import type {
+  AppearanceConfig,
+  BookmarkItem,
+  CustomSearchEngine,
+  GroupItem,
+  UserSession as SharedUserSession,
+  WallpaperGalleryItem,
+} from '@ktab/shared';
 
 export interface UserSession extends SharedUserSession {
   /** True when backend was unreachable and user is in offline local session */
@@ -38,12 +40,22 @@ export interface UserSession extends SharedUserSession {
 export type OutboxCollection = 'groups' | 'bookmarks' | 'wallpapers' | 'user_settings';
 export type OutboxOp = 'upsert' | 'delete';
 
-export interface LocalOutboxItem {
+export interface OutboxPayloadMap {
+  groups: GroupItem;
+  bookmarks: BookmarkItem;
+  wallpapers: WallpaperGalleryItem & { thumbDataUrl?: string };
+  user_settings: {
+    appearance: AppearanceConfig;
+    engines: CustomSearchEngine[];
+  };
+}
+
+export interface LocalOutboxItem<C extends OutboxCollection = OutboxCollection> {
   id: string;
-  collection: OutboxCollection;
+  collection: C;
   recordId: string;
   op: OutboxOp;
-  payload: Record<string, unknown>;
+  payload: OutboxPayloadMap[C];
   updatedAtMs: number;
   retries: number;
 }

@@ -18,7 +18,6 @@ interface CleanLightPalette {
 }
 
 const PALETTES: Record<Exclude<WallpaperPresetId, 'custom'>, CleanLightPalette> = {
-  // 1. 纯白光学（零乳白！绝对干净的纯白画布 + 锐利三棱镜分光束 + 极细 3D 蓝青晶格）
   'pure-prism': {
     bgTop: '#FFFFFF',
     bgMid: '#FCFDFF',
@@ -29,7 +28,6 @@ const PALETTES: Record<Exclude<WallpaperPresetId, 'custom'>, CleanLightPalette> 
     gridAlpha: 0.14,
     beamStyle: 'prism-ray',
   },
-  // 2. 晴空蔚蓝（清澈通透的高空晴朗天幕，空气感极强）
   'clear-sky': {
     bgTop: '#D6EEFF',
     bgMid: '#EEF8FF',
@@ -40,7 +38,6 @@ const PALETTES: Record<Exclude<WallpaperPresetId, 'custom'>, CleanLightPalette> 
     gridAlpha: 0.16,
     beamStyle: 'sky-air',
   },
-  // 3. 航空钛银（博朗 / MacBook 阳极氧化银灰 + 工业橙与精密电蓝微光）
   'titanium-silver': {
     bgTop: '#E9EDF2',
     bgMid: '#F4F6F9',
@@ -51,7 +48,6 @@ const PALETTES: Record<Exclude<WallpaperPresetId, 'custom'>, CleanLightPalette> 
     gridAlpha: 0.18,
     beamStyle: 'titanium-hud',
   },
-  // 4. 冰泉青玉（极净冷白 + 清透冰川翡翠光束）
   'arctic-jade': {
     bgTop: '#ECFEFB',
     bgMid: '#F8FFFE',
@@ -62,7 +58,6 @@ const PALETTES: Record<Exclude<WallpaperPresetId, 'custom'>, CleanLightPalette> 
     gridAlpha: 0.15,
     beamStyle: 'arctic-ice',
   },
-  // 5. 量子冰川 (保留 v1 经典配色)
   'prism-glacier': {
     bgTop: '#ECF2FC',
     bgMid: '#F5F8FF',
@@ -75,7 +70,6 @@ const PALETTES: Record<Exclude<WallpaperPresetId, 'custom'>, CleanLightPalette> 
   },
 };
 
-// Golden ratio icosahedron vertices for crisp 3D holographic crystal projection
 const PHI = (1 + Math.sqrt(5)) / 2;
 const RAW_VERTS: Array<[number, number, number]> = [
   [-1, PHI, 0], [1, PHI, 0], [-1, -PHI, 0], [1, -PHI, 0],
@@ -98,18 +92,43 @@ for (let i = 0; i < VERTS.length; i++) {
   }
 }
 
-function rgba(rgb: [number, number, number], a: number) {
+function rgbStr(rgb: [number, number, number]): string {
+  return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+}
+
+function rgba(rgb: [number, number, number], a: number): string {
   return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
+}
+
+function createSpotSprite(pal: CleanLightPalette): HTMLCanvasElement {
+  const r = 210;
+  const off = document.createElement('canvas');
+  off.width = r * 2;
+  off.height = r * 2;
+  const octx = off.getContext('2d');
+  if (octx) {
+    const spot = octx.createRadialGradient(r, r, 0, r, r, r);
+    spot.addColorStop(0, rgba(pal.primaryRgb, 0.11));
+    spot.addColorStop(0.55, rgba(pal.secondaryRgb, 0.04));
+    spot.addColorStop(1, 'rgba(255,255,255,0)');
+    octx.fillStyle = spot;
+    octx.beginPath();
+    octx.arc(r, r, r, 0, Math.PI * 2);
+    octx.fill();
+  }
+  return off;
 }
 
 export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pointerRef = useRef({ x: 0.5, y: 0.35, tx: 0.5, ty: 0.35 });
   const radarRef = useRef<{ start: number } | null>(null);
+  const wakeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (radarPulseKey > 0) {
       radarRef.current = { start: performance.now() };
+      wakeRef.current?.();
     }
   }, [radarPulseKey]);
 
@@ -120,9 +139,22 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
     if (!ctx) return;
 
     const pal = PALETTES[preset] ?? PALETTES['pure-prism'];
+    const primarySolid = rgbStr(pal.primaryRgb);
+    const secondarySolid = rgbStr(pal.secondaryRgb);
+    const accentSolid = rgbStr(pal.accentRgb);
+    const edgeMidSolid = rgbStr([
+      Math.round((pal.primaryRgb[0] + pal.secondaryRgb[0]) * 0.5),
+      Math.round((pal.primaryRgb[1] + pal.secondaryRgb[1]) * 0.5),
+      Math.round((pal.primaryRgb[2] + pal.secondaryRgb[2]) * 0.5),
+    ]);
+    const packetSolids = [primarySolid, secondarySolid, accentSolid];
+    const spotSprite = createSpotSprite(pal);
+
     let animId = 0;
     let width = 0;
     let height = 0;
+    let cachedBgGrad: CanvasGradient | null = null;
+    let cachedTopRimGrad: CanvasGradient | null = null;
 
     const packets = Array.from({ length: 12 }, (_, i) => ({
       lane: (i % 9) - 4,
@@ -131,26 +163,68 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
       colorType: i % 3,
     }));
 
+    const projected = Array.from({ length: VERTS.length }, () => ({ x: 0, y: 0, z: 0 }));
+
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
       width = window.innerWidth;
       height = window.innerHeight;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const bg = ctx.createLinearGradient(0, 0, 0, height);
+      bg.addColorStop(0, pal.bgTop);
+      bg.addColorStop(0.55, pal.bgMid);
+      bg.addColorStop(1, pal.bgBottom);
+      cachedBgGrad = bg;
+
+      if (pal.beamStyle === 'titanium-hud') {
+        const topRim = ctx.createLinearGradient(0, 0, width, 0);
+        topRim.addColorStop(0, 'rgba(37, 99, 235, 0.08)');
+        topRim.addColorStop(0.5, 'rgba(255, 255, 255, 0.65)');
+        topRim.addColorStop(1, 'rgba(255, 85, 0, 0.08)');
+        cachedTopRimGrad = topRim;
+      } else {
+        cachedTopRimGrad = null;
+      }
     };
     resize();
-    window.addEventListener('resize', resize);
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const scheduleFrame = () => {
+      if (!animId && !document.hidden) {
+        animId = requestAnimationFrame(render);
+      }
+    };
+    wakeRef.current = scheduleFrame;
+
+    const onResize = () => {
+      resize();
+      scheduleFrame();
+    };
+    window.addEventListener('resize', onResize, { passive: true });
 
     const onMouseMove = (e: MouseEvent) => {
       pointerRef.current.tx = e.clientX / Math.max(window.innerWidth, 1);
       pointerRef.current.ty = e.clientY / Math.max(window.innerHeight, 1);
+      scheduleFrame();
     };
     window.addEventListener('mousemove', onMouseMove, { passive: true });
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const spectrumCols = [
+      ['rgba(14, 165, 233, 0.16)', 'rgba(14, 165, 233, 0.04)'],
+      ['rgba(59, 130, 246, 0.13)', 'rgba(59, 130, 246, 0.04)'],
+      ['rgba(139, 92, 246, 0.12)', 'rgba(139, 92, 246, 0.04)'],
+      ['rgba(236, 72, 153, 0.10)', 'rgba(236, 72, 153, 0.04)'],
+      ['rgba(20, 184, 166, 0.13)', 'rgba(20, 184, 166, 0.04)'],
+    ] as const;
 
     const render = (now: number) => {
+      animId = 0;
       const t = reducedMotion ? 0 : now * 0.001;
       const p = pointerRef.current;
       p.x += (p.tx - p.x) * 0.065;
@@ -158,39 +232,27 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
       const parallaxX = (p.x - 0.5) * 40;
       const parallaxY = (p.y - 0.5) * 24;
 
-      // 1. Razor-clean bright base
-      const bg = ctx.createLinearGradient(0, 0, 0, height);
-      bg.addColorStop(0, pal.bgTop);
-      bg.addColorStop(0.55, pal.bgMid);
-      bg.addColorStop(1, pal.bgBottom);
-      ctx.fillStyle = bg;
+      // 1. Razor-clean bright base (cached gradient)
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = cachedBgGrad ?? pal.bgTop;
       ctx.fillRect(0, 0, width, height);
 
-      // 2. Style-specific crisp architectural optical lighting (NO muddy milky fog!)
+      // 2. Style-specific crisp architectural optical lighting
       ctx.save();
       if (pal.beamStyle === 'prism-ray') {
-        // Sharp diagonal optical prism dispersion shafts slicing across pure white
         ctx.translate(width * 0.52 - parallaxX * 0.6, height * 0.06 - parallaxY * 0.4);
         ctx.rotate(-0.42 + Math.sin(t * 0.35) * 0.03);
-        const spectrum = [
-          'rgba(14, 165, 233, 0.16)',
-          'rgba(59, 130, 246, 0.13)',
-          'rgba(139, 92, 246, 0.12)',
-          'rgba(236, 72, 153, 0.10)',
-          'rgba(20, 184, 166, 0.13)',
-        ];
-        spectrum.forEach((col, i) => {
+        for (let i = 0; i < spectrumCols.length; i++) {
           const offset = (i - 2) * 58;
           const beam = ctx.createLinearGradient(offset, -120, offset + 120, height * 1.15);
           beam.addColorStop(0, 'rgba(255,255,255,0)');
-          beam.addColorStop(0.28, col);
-          beam.addColorStop(0.68, col.replace(/[\d.]+\)$/, '0.04)'));
+          beam.addColorStop(0.28, spectrumCols[i][0]);
+          beam.addColorStop(0.68, spectrumCols[i][1]);
           beam.addColorStop(1, 'rgba(255,255,255,0)');
           ctx.fillStyle = beam;
           ctx.fillRect(offset - 36, -120, 96, height * 1.3);
-        });
+        }
       } else if (pal.beamStyle === 'sky-air') {
-        // Crisp sunlit azure zenith shafts
         const sun = ctx.createRadialGradient(
           width * 0.5 - parallaxX * 0.4,
           -height * 0.12,
@@ -206,13 +268,10 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
         ctx.fillStyle = sun;
         ctx.fillRect(0, 0, width, height);
       } else if (pal.beamStyle === 'titanium-hud') {
-        // Brushed studio silver architectural edge light + sharp orange/blue laser accents
-        const topRim = ctx.createLinearGradient(0, 0, width, 0);
-        topRim.addColorStop(0, 'rgba(37, 99, 235, 0.08)');
-        topRim.addColorStop(0.5, 'rgba(255, 255, 255, 0.65)');
-        topRim.addColorStop(1, 'rgba(255, 85, 0, 0.08)');
-        ctx.fillStyle = topRim;
-        ctx.fillRect(0, 0, width, height * 0.45);
+        if (cachedTopRimGrad) {
+          ctx.fillStyle = cachedTopRimGrad;
+          ctx.fillRect(0, 0, width, height * 0.45);
+        }
       } else if (pal.beamStyle === 'arctic-ice') {
         const ice = ctx.createRadialGradient(
           width * 0.78 + parallaxX * 0.4,
@@ -228,8 +287,14 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
         ctx.fillStyle = ice;
         ctx.fillRect(0, 0, width, height);
       } else {
-        // v1 glacier
-        const g1 = ctx.createRadialGradient(width * 0.2, height * 0.16, 0, width * 0.2, height * 0.16, width * 0.45);
+        const g1 = ctx.createRadialGradient(
+          width * 0.2,
+          height * 0.16,
+          0,
+          width * 0.2,
+          height * 0.16,
+          width * 0.45
+        );
         g1.addColorStop(0, rgba(pal.primaryRgb, 0.24));
         g1.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = g1;
@@ -237,20 +302,21 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
       }
       ctx.restore();
 
-      // 3. Crisp 3D Perspective Telemetry Floor Grid
+      // 3. Crisp 3D Perspective Telemetry Floor Grid (31 rays share 1 vertical gradient!)
       const horizonY = height * 0.45 - parallaxY * 0.32;
       const vanishX = width * 0.5 - parallaxX * 0.75;
 
-      ctx.save();
+      const sharedRayGrad = ctx.createLinearGradient(0, horizonY, 0, height);
+      sharedRayGrad.addColorStop(0, rgba(pal.primaryRgb, 0));
+      sharedRayGrad.addColorStop(0.25, rgba(pal.primaryRgb, pal.gridAlpha));
+      sharedRayGrad.addColorStop(1, rgba(pal.secondaryRgb, pal.gridAlpha * 1.1));
+      ctx.strokeStyle = sharedRayGrad;
+
       const laneCount = 15;
       for (let i = -laneCount; i <= laneCount; i++) {
         const bottomX = vanishX + i * (width * 0.115);
         const distFade = Math.max(0.03, 1 - Math.abs(i) / (laneCount + 1));
-        const rayGrad = ctx.createLinearGradient(vanishX, horizonY, bottomX, height);
-        rayGrad.addColorStop(0, rgba(pal.primaryRgb, 0));
-        rayGrad.addColorStop(0.25, rgba(pal.primaryRgb, pal.gridAlpha * distFade));
-        rayGrad.addColorStop(1, rgba(pal.secondaryRgb, pal.gridAlpha * 1.1 * distFade));
-        ctx.strokeStyle = rayGrad;
+        ctx.globalAlpha = distFade;
         ctx.lineWidth = i === 0 ? 1.15 : 0.8;
         ctx.beginPath();
         ctx.moveTo(vanishX + i * 16, horizonY);
@@ -260,13 +326,13 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
 
       const rows = 10;
       const scrollOffset = reducedMotion ? 0 : (t * 0.2) % 1;
+      ctx.strokeStyle = primarySolid;
+      ctx.lineWidth = 0.8;
       for (let r = 0; r < rows; r++) {
         const u = (r + scrollOffset) / rows;
         const depth = Math.pow(u, 2.25);
         const y = horizonY + depth * (height - horizonY + 30);
-        const alpha = Math.sin(u * Math.PI) * pal.gridAlpha;
-        ctx.strokeStyle = rgba(pal.primaryRgb, alpha);
-        ctx.lineWidth = 0.8;
+        ctx.globalAlpha = Math.sin(u * Math.PI) * pal.gridAlpha;
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(width, y);
@@ -274,7 +340,8 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
       }
 
       // Laser light packets racing along perspective lanes
-      for (const pkt of packets) {
+      for (let i = 0; i < packets.length; i++) {
+        const pkt = packets[i];
         const z = reducedMotion ? pkt.z : (pkt.z + t * pkt.speed) % 1;
         const d1 = Math.pow(z, 2.25);
         const d0 = Math.pow(Math.max(0, z - 0.085), 2.25);
@@ -282,42 +349,42 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
         const y0 = horizonY + d0 * (height - horizonY + 20);
         const x1 = vanishX + pkt.lane * (16 + d1 * (width * 0.115 - 16));
         const x0 = vanishX + pkt.lane * (16 + d0 * (width * 0.115 - 16));
-        const rgb =
-          pkt.colorType === 0
-            ? pal.primaryRgb
-            : pkt.colorType === 1
-            ? pal.secondaryRgb
-            : pal.accentRgb;
+        const colSolid = packetSolids[pkt.colorType];
         const fade = Math.sin(z * Math.PI);
 
-        const pGrad = ctx.createLinearGradient(x0, y0, x1, y1);
-        pGrad.addColorStop(0, rgba(rgb, 0));
-        pGrad.addColorStop(1, rgba(rgb, 0.72 * fade));
-        ctx.strokeStyle = pGrad;
+        ctx.strokeStyle = colSolid;
+        ctx.globalAlpha = 0.48 * fade;
         ctx.lineWidth = 1.9;
         ctx.beginPath();
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
         ctx.stroke();
 
-        ctx.fillStyle = rgba(rgb, 0.9 * fade);
+        ctx.fillStyle = colSolid;
+        ctx.globalAlpha = 0.9 * fade;
         ctx.beginPath();
         ctx.arc(x1, y1, 2, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
 
       // 4. Real 3D Rotating Holographic Crystal Polyhedron + Gyroscope behind Clock
       const cx = width * 0.5 - parallaxX * 0.42;
       const cy = Math.min(182, height * 0.21) - parallaxY * 0.32;
       const scale = Math.min(width, height) * 0.15;
 
-      ctx.save();
-      const drawEllipticRing = (rx: number, ry: number, rot: number, dashed: boolean, col: string) => {
+      const drawEllipticRing = (
+        rx: number,
+        ry: number,
+        rot: number,
+        dashed: boolean,
+        col: string,
+        alpha: number
+      ) => {
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(rot);
         ctx.strokeStyle = col;
+        ctx.globalAlpha = alpha;
         ctx.lineWidth = 1;
         if (dashed) ctx.setLineDash([4, 7]);
         ctx.beginPath();
@@ -326,8 +393,8 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
         ctx.restore();
       };
 
-      drawEllipticRing(scale * 1.58, scale * 0.56, t * 0.12 - 0.18, true, rgba(pal.primaryRgb, 0.38));
-      drawEllipticRing(scale * 1.94, scale * 0.72, -t * 0.08 + 0.15, false, rgba(pal.secondaryRgb, 0.24));
+      drawEllipticRing(scale * 1.58, scale * 0.56, t * 0.12 - 0.18, true, primarySolid, 0.38);
+      drawEllipticRing(scale * 1.94, scale * 0.72, -t * 0.08 + 0.15, false, secondarySolid, 0.24);
 
       const ax = t * 0.34 + (p.y - 0.5) * 1.05;
       const ay = t * 0.48 + (p.x - 0.5) * 1.35;
@@ -336,24 +403,26 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
       const cosY = Math.cos(ay);
       const sinY = Math.sin(ay);
 
-      const projected = VERTS.map(([vx, vy, vz]) => {
+      for (let i = 0; i < VERTS.length; i++) {
+        const [vx, vy, vz] = VERTS[i];
         const x1 = vx * cosY - vz * sinY;
         const z1 = vx * sinY + vz * cosY;
         const y2 = vy * cosX - z1 * sinX;
         const z2 = vy * sinX + z1 * cosX;
         const fov = 3.2 / (3.2 - z2);
-        return { x: cx + x1 * scale * fov, y: cy + y2 * scale * fov, z: z2 };
-      });
+        const slot = projected[i];
+        slot.x = cx + x1 * scale * fov;
+        slot.y = cy + y2 * scale * fov;
+        slot.z = z2;
+      }
 
-      for (const [i, j] of EDGES) {
+      ctx.strokeStyle = edgeMidSolid;
+      for (let k = 0; k < EDGES.length; k++) {
+        const [i, j] = EDGES[k];
         const a = projected[i];
         const b = projected[j];
         const depthNorm = (a.z + b.z) * 0.25 + 0.5;
-        const edgeAlpha = 0.12 + depthNorm * 0.32;
-        const eGrad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-        eGrad.addColorStop(0, rgba(pal.primaryRgb, edgeAlpha));
-        eGrad.addColorStop(1, rgba(pal.secondaryRgb, edgeAlpha));
-        ctx.strokeStyle = eGrad;
+        ctx.globalAlpha = 0.12 + depthNorm * 0.32;
         ctx.lineWidth = 0.9 + depthNorm * 0.75;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -361,26 +430,19 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
         ctx.stroke();
       }
 
-      for (const pt of projected) {
+      ctx.fillStyle = primarySolid;
+      for (let i = 0; i < projected.length; i++) {
+        const pt = projected[i];
         const depthNorm = pt.z * 0.5 + 0.5;
-        ctx.fillStyle = rgba(pal.primaryRgb, 0.25 + depthNorm * 0.6);
+        ctx.globalAlpha = 0.25 + depthNorm * 0.6;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, 1.3 + depthNorm * 1.6, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
 
-      // 5. Crisp cursor optical halo
-      const px = p.x * width;
-      const py = p.y * height;
-      const spot = ctx.createRadialGradient(px, py, 0, px, py, 210);
-      spot.addColorStop(0, rgba(pal.primaryRgb, 0.11));
-      spot.addColorStop(0.55, rgba(pal.secondaryRgb, 0.04));
-      spot.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = spot;
-      ctx.beginPath();
-      ctx.arc(px, py, 210, 0, Math.PI * 2);
-      ctx.fill();
+      // 5. Crisp cursor optical halo (pre-baked sprite, 0 createRadialGradient per frame)
+      ctx.globalAlpha = 1;
+      ctx.drawImage(spotSprite, p.x * width - 210, p.y * height - 210, 420, 420);
 
       // 6. Sync Pulse Wave
       if (radarRef.current) {
@@ -388,24 +450,29 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
         const duration = 1100;
         if (elapsed < duration) {
           const prog = elapsed / duration;
-          const eased = 1 - Math.pow(1 - prog, 3);
+          const invP = 1 - prog;
+          const eased = 1 - invP * invP * invP;
           const maxR = Math.hypot(width, height) * 0.9;
           const r = Math.max(0.5, eased * maxR);
-          const fade = Math.max(0, 1 - prog);
+          const fade = Math.max(0, invP);
 
-          ctx.save();
+          ctx.strokeStyle = primarySolid;
+          ctx.globalAlpha = fade * 0.78;
+          ctx.lineWidth = 2.2;
           ctx.beginPath();
           ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          ctx.strokeStyle = rgba(pal.primaryRgb, fade * 0.78);
-          ctx.lineWidth = 2.2;
           ctx.stroke();
-          ctx.restore();
         } else {
           radarRef.current = null;
         }
       }
 
-      animId = requestAnimationFrame(render);
+      ctx.globalAlpha = 1;
+      const pointerSettled =
+        Math.abs(p.tx - p.x) < 0.0006 && Math.abs(p.ty - p.y) < 0.0006;
+      if (!reducedMotion || !pointerSettled || radarRef.current !== null) {
+        animId = requestAnimationFrame(render);
+      }
     };
 
     const onVisibilityChange = () => {
@@ -414,19 +481,18 @@ export const LiquidPrismCanvas: React.FC<Props> = ({ preset, radarPulseKey }) =>
           cancelAnimationFrame(animId);
           animId = 0;
         }
-      } else if (!animId) {
-        animId = requestAnimationFrame(render);
+      } else {
+        scheduleFrame();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    scheduleFrame();
 
-    if (!document.hidden) {
-      animId = requestAnimationFrame(render);
-    }
     return () => {
+      wakeRef.current = null;
       if (animId) cancelAnimationFrame(animId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('mousemove', onMouseMove);
     };
   }, [preset]);

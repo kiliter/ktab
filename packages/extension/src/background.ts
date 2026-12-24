@@ -1,4 +1,9 @@
-import { extractOrigin, formatShortHost, type BridgeOpenTabItem } from '@ktab/shared';
+import {
+  extractOrigin,
+  formatShortHost,
+  isValidPbId,
+  type BridgeOpenTabItem,
+} from '@ktab/shared';
 import { captureFaviconL2 } from './image.js';
 import {
   isExtensionRuntimeRequest,
@@ -7,7 +12,10 @@ import {
   type RuntimeListTabsRes,
   type RuntimeOpenUrlRes,
 } from './messages.js';
-import { createPocketBaseBookmark, fetchPocketBaseGroups } from './pocketbase.js';
+import {
+  createPocketBaseBookmark,
+  ensureValidTargetGroupId,
+} from './pocketbase.js';
 import { isHttpUrl, readExtensionState, saveAuthState, toErrorMessage } from './storage.js';
 
 const CONTEXT_MENU_ID = 'ktab-save-current-page';
@@ -50,7 +58,7 @@ async function flashBadge(text: string, color: string, tabId?: number): Promise<
 
 async function handleContextMenuSave(
   info: chrome.contextMenus.OnClickData,
-  tab?: chrome.tabs.Tab,
+  tab?: chrome.tabs.Tab
 ): Promise<void> {
   const targetUrl = info.linkUrl || tab?.url || info.pageUrl || '';
   if (!isHttpUrl(targetUrl)) {
@@ -61,46 +69,45 @@ async function handleContextMenuSave(
   const state = await readExtensionState();
   const auth = state.auth;
   if (!auth?.token || !auth.serverUrl || !auth.userId) {
-    // Open newtab so the user can sign in once and sync session automatically
     await chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') });
     return;
   }
 
-  let groups = auth.groups;
-  if (!groups || groups.length === 0) {
-    const remoteGroups = await fetchPocketBaseGroups(auth);
-    if (remoteGroups && remoteGroups.length > 0) {
-      groups = remoteGroups;
-      await saveAuthState({ ...auth, groups });
-    }
-  }
-
-  const targetGroupId =
-    (state.lastGroupId && groups.some((g) => g.id === state.lastGroupId)
-      ? state.lastGroupId
-      : groups[0]?.id) || 'default';
-
-  const captured = await captureFaviconL2(targetUrl, {
-    size: 64,
-    maxSize: 128,
-    fallbackFavIconUrl: info.linkUrl ? undefined : tab?.favIconUrl,
-    allowHostFetch: false,
-  });
-
-  const fallbackHost = formatShortHost(targetUrl).replace(/^www\./, '') || targetUrl;
-
-  const rawTitle = info.linkUrl
-    ? info.selectionText?.trim() || captured.title || fallbackHost
-    : tab?.title?.trim() || captured.title || fallbackHost;
-
   try {
+    const preferredGroup =
+      state.lastGroupId &&
+      isValidPbId(state.lastGroupId) &&
+      auth.groups.some((g) => g.id === state.lastGroupId)
+        ? state.lastGroupId
+        : auth.groups.find((g) => isValidPbId(g.id))?.id;
+
+    const [{ groupId, updatedGroups }, captured] = await Promise.all([
+      ensureValidTargetGroupId(auth, preferredGroup),
+      captureFaviconL2(targetUrl, {
+        size: 64,
+        maxSize: 128,
+        fallbackFavIconUrl: info.linkUrl ? undefined : tab?.favIconUrl,
+        allowHostFetch: false,
+        // 右键直传仅需二进制 icon_file Blob，跳过冗余 Base64 DataURL 编码
+        encodeDataUrl: false,
+      }),
+    ]);
+
+    if (updatedGroups) {
+      await saveAuthState({ ...auth, groups: updatedGroups });
+    }
+
+    const fallbackHost = formatShortHost(targetUrl).replace(/^www\./, '') || targetUrl;
+    const rawTitle = info.linkUrl
+      ? info.selectionText?.trim() || captured.title || fallbackHost
+      : tab?.title?.trim() || captured.title || fallbackHost;
+
     await createPocketBaseBookmark({
       auth,
-      groupId: targetGroupId,
+      groupId,
       title: rawTitle,
       url: targetUrl,
       iconBlob: captured.blob,
-      iconDataUrl: captured.dataUrl,
       sourceTag: captured.sourceTag,
     });
     await flashBadge('OK', '#10B981', tab?.id);
@@ -112,28 +119,35 @@ async function handleContextMenuSave(
 async function handleFetchFavicon(
   url: string,
   size?: number,
-  allowIntranetFetch?: boolean,
+  allowIntranetFetch?: boolean
 ): Promise<RuntimeFetchFaviconRes> {
-  const result = await captureFaviconL2(url, {
-    size: size ?? 64,
-    maxSize: 128,
-    allowHostFetch: Boolean(allowIntranetFetch),
-  });
+  try {
+    const result = await captureFaviconL2(url, {
+      size: size ?? 64,
+      maxSize: 128,
+      allowHostFetch: Boolean(allowIntranetFetch),
+    });
 
-  if (!result.ok) {
+    if (!result.ok) {
+      return {
+        ok: false,
+        title: result.title,
+        error: result.error || '未能获取图标',
+      };
+    }
+
+    return {
+      ok: true,
+      dataUrl: result.dataUrl,
+      title: result.title,
+      source: result.sourceTag === 'L2 内网抓包' ? 'intranet-fetch' : 'chrome-favicon',
+    };
+  } catch (err) {
     return {
       ok: false,
-      title: result.title,
-      error: result.error || '未能获取图标',
+      error: toErrorMessage(err, '抓取图标异常'),
     };
   }
-
-  return {
-    ok: true,
-    dataUrl: result.dataUrl,
-    title: result.title,
-    source: result.sourceTag === 'L2 内网抓包' ? 'intranet-fetch' : 'chrome-favicon',
-  };
 }
 
 async function handleCaptureActiveTab(): Promise<RuntimeCaptureTabRes> {
@@ -211,6 +225,17 @@ async function handleOpenUrl(url: string, active?: boolean): Promise<RuntimeOpen
   }
 }
 
+function replyAsync<T extends { ok: boolean; error?: string }>(
+  promise: Promise<T>,
+  sendResponse: (res: T) => void,
+  fallbackError: string
+): boolean {
+  void promise
+    .then(sendResponse)
+    .catch((err) => sendResponse({ ok: false, error: toErrorMessage(err, fallbackError) } as T));
+  return true;
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   void registerContextMenu();
 });
@@ -222,35 +247,34 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // Only accept messages originating from our own extension pages (newtab.html / popup.html)
-  if (sender.id && sender.id !== chrome.runtime.id) {
+  // Strictly accept messages originating only from our own extension pages (newtab.html / popup.html)
+  if (sender.id !== chrome.runtime.id) {
     return false;
   }
   if (!isExtensionRuntimeRequest(message)) {
     return false;
   }
 
-  if (message.kind === 'EXT_FETCH_FAVICON') {
-    void handleFetchFavicon(message.url, message.size, message.allowIntranetFetch).then(
-      sendResponse,
-    );
-    return true;
+  switch (message.kind) {
+    case 'EXT_FETCH_FAVICON':
+      return replyAsync(
+        handleFetchFavicon(message.url, message.size, message.allowIntranetFetch),
+        sendResponse,
+        '抓取图标失败'
+      );
+    case 'EXT_CAPTURE_ACTIVE_TAB':
+      return replyAsync(handleCaptureActiveTab(), sendResponse, '读取活动标签页失败');
+    case 'EXT_LIST_OPEN_TABS':
+      return replyAsync(
+        handleListOpenTabs(message.excludeOrigin),
+        sendResponse,
+        '读取打开标签页失败'
+      );
+    case 'EXT_OPEN_URL':
+      return replyAsync(
+        handleOpenUrl(message.url, message.active),
+        sendResponse,
+        '打开标签页失败'
+      );
   }
-
-  if (message.kind === 'EXT_CAPTURE_ACTIVE_TAB') {
-    void handleCaptureActiveTab().then(sendResponse);
-    return true;
-  }
-
-  if (message.kind === 'EXT_LIST_OPEN_TABS') {
-    void handleListOpenTabs(message.excludeOrigin).then(sendResponse);
-    return true;
-  }
-
-  if (message.kind === 'EXT_OPEN_URL') {
-    void handleOpenUrl(message.url, message.active).then(sendResponse);
-    return true;
-  }
-
-  return false;
 });

@@ -5,6 +5,14 @@ export interface CalendarHoliday {
   badge?: '休' | '班';
 }
 
+export interface LunarInfo {
+  monthStr: string;
+  dayStr: string;
+  shortLabel: string;
+  monthNum: number;
+  dayNum: number;
+}
+
 const LUNAR_DAYS = [
   '',
   '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十',
@@ -22,6 +30,9 @@ const lunarFormatter = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
   day: 'numeric',
 });
 
+const MAX_LUNAR_CACHE = 512;
+const lunarCache = new Map<string, LunarInfo>();
+
 export function formatDateKey(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -29,13 +40,11 @@ export function formatDateKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export function getLunarInfo(date: Date): {
-  monthStr: string;
-  dayStr: string;
-  shortLabel: string;
-  monthNum: number;
-  dayNum: number;
-} {
+export function getLunarInfo(date: Date): LunarInfo {
+  const key = formatDateKey(date);
+  const cached = lunarCache.get(key);
+  if (cached) return cached;
+
   try {
     const parts = lunarFormatter.formatToParts(date);
     const rawMonth = parts.find((p) => p.type === 'month')?.value || '1';
@@ -49,13 +58,18 @@ export function getLunarInfo(date: Date): {
       (rawMonth.includes('月') ? rawMonth : `${monthNum}月`);
     const monthStr = isLeap && !monthName.startsWith('闰') ? `闰${monthName}` : monthName;
     const dayStr = LUNAR_DAYS[dayNum] || `${dayNum}日`;
-    return {
+    const result: LunarInfo = {
       monthStr,
       dayStr,
       shortLabel: dayNum === 1 ? monthStr : dayStr,
       monthNum,
       dayNum,
     };
+    if (lunarCache.size >= MAX_LUNAR_CACHE) {
+      lunarCache.clear();
+    }
+    lunarCache.set(key, result);
+    return result;
   } catch {
     return { monthStr: '', dayStr: '', shortLabel: '', monthNum: 1, dayNum: 1 };
   }

@@ -13,18 +13,28 @@ import {
   Palette,
   Pencil,
   Pin,
+  PinOff,
   Plus,
   Settings,
   Trash2,
 } from 'lucide-react';
 import { GROUP_ACCENT_PALETTE } from '@ktab/shared';
 import { ENV_TONE_STYLES } from '../data/seedData';
+import { useDismissibleLayer } from '../hooks/useDismissibleLayer';
 import type { BookmarkItem, GroupItem } from '../types';
 import { BookmarkIcon } from './BookmarkIcon';
 
 export type ContextMenuState =
   | { kind: 'canvas'; x: number; y: number }
   | { kind: 'tile'; x: number; y: number; item: BookmarkItem }
+  | {
+      kind: 'dock';
+      x: number;
+      y: number;
+      item: BookmarkItem;
+      index: number;
+      total: number;
+    }
   | {
       kind: 'group';
       x: number;
@@ -38,6 +48,8 @@ export type ContextMenuState =
 interface Props {
   menu: ContextMenuState | null;
   groups: GroupItem[];
+  activeGroupId: string;
+  dockIdSet: ReadonlySet<string>;
   onClose: () => void;
   onLaunch: (title: string, url: string, badge?: string) => void;
   onCopyUrl: (url: string) => void;
@@ -45,6 +57,10 @@ interface Props {
   onDuplicateItem: (item: BookmarkItem) => void;
   onMoveItemToGroup: (itemId: string, targetGroupId: string) => void;
   onDeleteItem: (itemId: string) => void;
+  onPinToDock: (itemId: string) => void;
+  onUnpinFromDock: (itemId: string) => void;
+  onMoveDockItem: (itemId: string, direction: 'left' | 'right') => void;
+  onLocateItemGroup: (groupId: string) => void;
   onRenameGroup: (groupId: string) => void;
   onChangeGroupAccent: (groupId: string, accent: string) => void;
   onUploadGroupWallpaper: (groupId: string) => void;
@@ -62,6 +78,8 @@ interface Props {
 export const ContextMenu: React.FC<Props> = ({
   menu,
   groups,
+  activeGroupId,
+  dockIdSet,
   onClose,
   onLaunch,
   onCopyUrl,
@@ -69,6 +87,10 @@ export const ContextMenu: React.FC<Props> = ({
   onDuplicateItem,
   onMoveItemToGroup,
   onDeleteItem,
+  onPinToDock,
+  onUnpinFromDock,
+  onMoveDockItem,
+  onLocateItemGroup,
   onRenameGroup,
   onChangeGroupAccent,
   onUploadGroupWallpaper,
@@ -95,29 +117,17 @@ export const ContextMenu: React.FC<Props> = ({
     const menuWidth = ref.current?.offsetWidth || 240;
     const actualHeight =
       ref.current?.offsetHeight ||
-      (menu.kind === 'tile' ? 320 : menu.kind === 'group' ? 310 : 230);
+      (menu.kind === 'tile' || menu.kind === 'dock'
+        ? 340
+        : menu.kind === 'group'
+        ? 310
+        : 230);
     const left = Math.max(12, Math.min(menu.x, window.innerWidth - menuWidth - 12));
     const top = Math.max(12, Math.min(menu.y, window.innerHeight - actualHeight - 12));
     setPos({ left, top });
   }, [menu, showMoveSub]);
 
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [menu, onClose]);
+  useDismissibleLayer(Boolean(menu), [ref], onClose);
 
   if (!menu) return null;
 
@@ -161,6 +171,37 @@ export const ContextMenu: React.FC<Props> = ({
             <ExternalLink className="w-3.5 h-3.5 text-[#9A7226]" />
             <span>新标签页打开主地址</span>
           </button>
+
+          {dockIdSet.has(menu.item.id) ? (
+            <button
+              type="button"
+              onClick={() => {
+                onUnpinFromDock(menu.item.id);
+                onClose();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#5C4A2C] hover:bg-[#EFE4CF]/75 hover:text-[#7A5B22] transition-colors cursor-pointer"
+            >
+              <PinOff className="w-3.5 h-3.5 text-[#9A7226]" />
+              <span>从底部 Dock 栏移除</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onPinToDock(menu.item.id);
+                onClose();
+              }}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#6E5120] bg-[#FAF4E6]/75 hover:bg-[#EFE4CF] hover:text-[#4F3914] transition-colors cursor-pointer my-0.5"
+            >
+              <span className="flex items-center gap-2.5">
+                <Pin className="w-3.5 h-3.5 text-[#9A7226]" />
+                <span>固定到底部 Dock 栏</span>
+              </span>
+              <span className="font-mono-tech text-[9.5px] px-1.5 py-[0.5px] rounded-full border border-[#D9C7A3] text-[#8E7347] bg-white/80">
+                DOCK
+              </span>
+            </button>
+          )}
 
           {/* Direct multi-environment quick links inside context menu */}
           {menu.item.environments && menu.item.environments.length > 0 && (
@@ -286,6 +327,157 @@ export const ContextMenu: React.FC<Props> = ({
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>删除节点</span>
+          </button>
+        </>
+      ) : menu.kind === 'dock' ? (
+        <>
+          {/* Dock Item Identity Header */}
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2 mb-1 border-b border-[#C89E42]/25">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BookmarkIcon
+                iconType={menu.item.iconType}
+                iconValue={menu.item.iconValue}
+                accentColor={menu.item.accentColor}
+                size="sm"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#1C1917] truncate">
+                  {menu.item.title}
+                </div>
+                <div className="font-mono-tech text-[10px] text-[#786852] truncate">
+                  {menu.item.url}
+                </div>
+              </div>
+            </div>
+            <span className="font-mono-tech text-[9px] font-semibold px-1.5 py-0.5 rounded-full border border-[#D8C59F] text-[#8E7347] bg-[#FCF9F2] shrink-0">
+              DOCK
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onLaunch(menu.item.title, menu.item.url, 'Dock');
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-[#1C1917] hover:bg-[#EFE4CF]/75 hover:text-[#7A5B22] transition-colors cursor-pointer"
+          >
+            <ExternalLink className="w-3.5 h-3.5 text-[#9A7226]" />
+            <span>新标签页打开主地址</span>
+          </button>
+
+          {menu.item.environments && menu.item.environments.length > 0 && (
+            <div className="my-1 py-1 border-y border-slate-200/70 space-y-0.5">
+              <div className="px-2.5 py-0.5 font-mono-tech text-[9.5px] font-semibold text-slate-400 uppercase">
+                直达环境 ({menu.item.environments.length})
+              </div>
+              {menu.item.environments.map((env) => {
+                const tone = ENV_TONE_STYLES[env.tone];
+                return (
+                  <button
+                    key={env.id}
+                    type="button"
+                    onClick={() => {
+                      onLaunch(`${menu.item.title} · ${env.label}`, env.url, env.label);
+                      onClose();
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-700 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: tone.dot }}
+                      />
+                      {env.label}
+                    </span>
+                    <span className="font-mono-tech text-[10px] text-slate-400">
+                      {env.note || '打开'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {menu.item.groupId !== activeGroupId && (
+            <button
+              type="button"
+              onClick={() => {
+                onLocateItemGroup(menu.item.groupId);
+                onClose();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+            >
+              <FolderInput className="w-3.5 h-3.5 text-slate-500" />
+              <span>切换到所属空间分组</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              onCopyUrl(menu.item.url);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5 text-slate-500" />
+            <span>复制链接地址</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onEditItem(menu.item);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100/90 transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5 text-slate-500" />
+            <span>编辑节点与环境</span>
+          </button>
+
+          {menu.total > 1 && (
+            <div className="grid grid-cols-2 gap-1 px-1 pt-1">
+              <button
+                type="button"
+                disabled={menu.index === 0}
+                onClick={() => {
+                  onMoveDockItem(menu.item.id, 'left');
+                  onClose();
+                }}
+                className="flex items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium text-slate-700 hover:bg-slate-100/90 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ArrowLeft className="w-3 h-3" />
+                <span>左移</span>
+              </button>
+              <button
+                type="button"
+                disabled={menu.index === menu.total - 1}
+                onClick={() => {
+                  onMoveDockItem(menu.item.id, 'right');
+                  onClose();
+                }}
+                className="flex items-center justify-center gap-1 py-1.5 rounded-xl text-[11px] font-medium text-slate-700 hover:bg-slate-100/90 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <span>右移</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          <div className="my-1 border-t border-slate-200/70" />
+
+          <button
+            type="button"
+            onClick={() => {
+              onUnpinFromDock(menu.item.id);
+              onClose();
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#8A5A1E] hover:bg-[#FAF1E0] transition-colors cursor-pointer"
+          >
+            <PinOff className="w-3.5 h-3.5" />
+            <span>从底部 Dock 栏移除</span>
           </button>
         </>
       ) : menu.kind === 'group' ? (

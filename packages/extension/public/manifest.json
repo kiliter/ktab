@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ktab",
-  "version": "1.0.0",
+  "version": "1.2.9",
   "description": "极简光学新标签页与一键收藏扩展 — 连接自托管 ktab 实例，0ms 防白屏，支持 Passkey/Bitwarden 与内网图标抓取。",
   "icons": {
     "16": "icons/icon-16.png",

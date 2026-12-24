@@ -1,7 +1,11 @@
 import {
-  deriveFallbackLetters,
+  PB_FIELD_LIMITS,
+  clampText,
+  deriveDeterministicBadge,
   formatShortHost,
   generatePbId,
+  isValidPbId,
+  midpointOrder,
   type ProjectEnvItem,
   type ProjectEnvTone,
 } from '@ktab/shared';
@@ -25,7 +29,7 @@ interface CreateBookmarkInput {
 }
 
 export async function fetchPocketBaseGroups(
-  auth: ExtensionAuthState,
+  auth: ExtensionAuthState
 ): Promise<SyncedGroup[] | null> {
   if (!auth.serverUrl || !auth.token) return null;
 
@@ -39,6 +43,7 @@ export async function fetchPocketBaseGroups(
       headers: {
         Authorization: `Bearer ${auth.token}`,
       },
+      signal: AbortSignal.timeout(4500),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -64,19 +69,105 @@ export async function fetchPocketBaseGroups(
   }
 }
 
+/**
+ * Ensures a valid 15-char PocketBase group exists (creates a default group if account has 0 groups),
+ * preventing orphan `'default'` groupId writes (PIT-13).
+ */
+export async function ensureValidTargetGroupId(
+  auth: ExtensionAuthState,
+  preferredGroupId?: string
+): Promise<{ groupId: string; updatedGroups?: SyncedGroup[] }> {
+  if (preferredGroupId && isValidPbId(preferredGroupId)) {
+    return { groupId: preferredGroupId };
+  }
+  const existing = auth.groups.find((g) => isValidPbId(g.id));
+  if (existing) {
+    return { groupId: existing.id };
+  }
+
+  const remoteGroups = await fetchPocketBaseGroups(auth);
+  if (remoteGroups && remoteGroups.length > 0) {
+    return { groupId: remoteGroups[0]!.id, updatedGroups: remoteGroups };
+  }
+
+  // Account has 0 groups: create a real 15-char PB group
+  const newGroupId = generatePbId();
+  const now = Date.now();
+  const baseUrl = auth.serverUrl.replace(/\/+$/, '');
+  const res = await fetch(`${baseUrl}/api/collections/groups/records`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${auth.token}`,
+    },
+    body: JSON.stringify({
+      id: newGroupId,
+      user: auth.userId,
+      name: '常用工作台',
+      accent: '#2563EB',
+      wallpaper_url: '/wallpapers/sunset-clouds.jpg',
+      sort_order: 1000,
+      updated_at_ms: now,
+      deleted_at_ms: 0,
+    }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) {
+    throw new Error('创建默认分组失败，请先打开 ktab 新标签页初始化空间分组');
+  }
+  const createdGroup: SyncedGroup = {
+    id: newGroupId,
+    name: '常用工作台',
+    accent: '#2563EB',
+    sortOrder: 1000,
+  };
+  return { groupId: newGroupId, updatedGroups: [createdGroup] };
+}
+
+async function fetchTailBookmarkSortOrder(
+  auth: ExtensionAuthState,
+  groupId: string
+): Promise<number | undefined> {
+  try {
+    const endpoint = new URL('/api/collections/bookmarks/records', auth.serverUrl);
+    endpoint.searchParams.set('perPage', '1');
+    endpoint.searchParams.set('sort', '-sort_order');
+    endpoint.searchParams.set(
+      'filter',
+      `group_id = "${groupId.replace(/"/g, '')}" && deleted_at_ms <= 0`
+    );
+    const res = await fetch(endpoint.toString(), {
+      headers: { Authorization: `Bearer ${auth.token}` },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as { items?: Array<{ sort_order?: number }> };
+    const top = data.items?.[0]?.sort_order;
+    return typeof top === 'number' && Number.isFinite(top) ? top : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function createPocketBaseBookmark(
-  input: CreateBookmarkInput,
+  input: CreateBookmarkInput
 ): Promise<{ id: string; title: string }> {
-  const { auth, groupId, title, url, iconBlob, iconDataUrl, sourceTag, environment } = input;
+  const { auth, title, url, iconBlob, iconDataUrl, sourceTag, environment } = input;
   if (!auth.serverUrl || !auth.token || !auth.userId) {
     throw new Error('尚未同步 ktab 登录态，请先打开新标签页登录');
   }
 
+  const { groupId } = await ensureValidTargetGroupId(auth, input.groupId);
+  const tailSortOrder = await fetchTailBookmarkSortOrder(auth, groupId);
+  const nextSortOrder = midpointOrder(tailSortOrder, undefined);
+
   const now = Date.now();
   const recordId = generatePbId();
+  const badge = deriveDeterministicBadge(title.trim() || url);
   const hasUploadedIcon = Boolean(iconBlob || iconDataUrl);
   const iconType = hasUploadedIcon ? 'uploaded' : 'letter';
-  const iconValue = iconDataUrl || deriveFallbackLetters(title, url);
+  // 当上传 icon_file 二进制文件时将 icon_value 置空，避免同一图标双份存储膨胀 SQLite 表
+  const rawIconValue = iconBlob ? '' : iconDataUrl || badge.letters;
   const effectiveSourceTag = hasUploadedIcon ? sourceTag : 'L4 首字徽章';
 
   const environments: ProjectEnvItem[] = environment?.label.trim()
@@ -92,25 +183,24 @@ export async function createPocketBaseBookmark(
     : [];
 
   const hostSubtitle = input.subtitle ?? formatShortHost(url).replace(/^www\./, '');
-
-  const safeTitle = (title.trim() || hostSubtitle || url).slice(0, 200);
-  const safeSubtitle = hostSubtitle.slice(0, 240);
+  const safeTitle = clampText(title.trim() || hostSubtitle || url, PB_FIELD_LIMITS.title);
+  const safeSubtitle = clampText(hostSubtitle, PB_FIELD_LIMITS.subtitle);
   const safeIconValue =
-    iconValue.length <= 260_000 ? iconValue : deriveFallbackLetters(title, url);
+    rawIconValue.length <= PB_FIELD_LIMITS.iconValue ? rawIconValue : badge.letters;
 
   const form = new FormData();
   form.append('id', recordId);
   form.append('user', auth.userId);
   form.append('group_id', groupId);
   form.append('title', safeTitle);
-  form.append('url', url.slice(0, 2048));
+  form.append('url', clampText(url, PB_FIELD_LIMITS.url));
   form.append('environments', JSON.stringify(environments));
   form.append('icon_type', iconType);
   form.append('icon_value', safeIconValue);
-  form.append('accent_color', input.accentColor || '#0F172A');
+  form.append('accent_color', input.accentColor || badge.accentColor);
   form.append('source_tag', effectiveSourceTag);
   form.append('subtitle', safeSubtitle);
-  form.append('sort_order', String(now));
+  form.append('sort_order', String(nextSortOrder));
   form.append('updated_at_ms', String(now));
   form.append('deleted_at_ms', '0');
 
@@ -119,8 +209,8 @@ export async function createPocketBaseBookmark(
       iconBlob.type === 'image/webp'
         ? 'webp'
         : iconBlob.type === 'image/svg+xml'
-          ? 'svg'
-          : 'png';
+        ? 'svg'
+        : 'png';
     form.append('icon_file', iconBlob, `favicon-${recordId}.${ext}`);
   }
 
@@ -131,6 +221,7 @@ export async function createPocketBaseBookmark(
       Authorization: `Bearer ${auth.token}`,
     },
     body: form,
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!res.ok) {

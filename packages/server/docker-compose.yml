@@ -1,13 +1,15 @@
-# ktab 单容器 PocketBase 部署编排（不内置 Caddy，配合宿主机 Lucky 反向代理与 HTTPS）
+# ktab 单容器 PocketBase 部署编排（支持设置面板免 docker.sock 在线热更新，不内置 Caddy，配合宿主机 Lucky 反向代理与 HTTPS）
 services:
   ktab:
+    image: ${KTAB_IMAGE:-ghcr.io/kiliter/ktab:latest}
     build:
-      context: .
+      context: ../..
       dockerfile: Dockerfile
       args:
         PB_VERSION: ${PB_VERSION:-0.25.9}
     container_name: ktab-pocketbase
     restart: unless-stopped
+    stop_grace_period: 30s
     # 仅绑定本机回环地址，由宿主机 Lucky 反向代理至 127.0.0.1:8090 并托管 HTTPS 证书
     ports:
       - "127.0.0.1:${PB_PORT:-8090}:8090"
@@ -16,11 +18,13 @@ services:
         required: false
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      KTAB_UPDATE_REPO: ${KTAB_UPDATE_REPO:-kiliter/ktab}
+      KTAB_AUTO_CHECK_UPDATE: ${KTAB_AUTO_CHECK_UPDATE:-true}
+      KTAB_GITHUB_PROXY: ${KTAB_GITHUB_PROXY:-}
+      KTAB_GITHUB_TOKEN: ${KTAB_GITHUB_TOKEN:-}
     volumes:
+      # 单目录挂载即可完整持久化 SQLite 数据库、上传壁纸/图标、备份与在线 OTA 热更新版本包
       - ./pb_data:/pb/pb_data
-      - ./pb_public:/pb/pb_public
-      - ./pb_hooks:/pb/pb_hooks
-      - ./pb_migrations:/pb/pb_migrations
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/api/health"]
       interval: 30s

@@ -1,4 +1,6 @@
-import { normalizeHttpUrl } from '@ktab/shared';
+import { isHttpUrl, normalizeBaseUrl, toErrorMessage } from '@ktab/shared';
+
+export { isHttpUrl, normalizeBaseUrl, toErrorMessage };
 
 export interface SyncedGroup {
   id: string;
@@ -40,32 +42,6 @@ const STORAGE_KEYS = {
 
 export const DEFAULT_BG_COLOR = '#faf6ef';
 
-export function isHttpUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url);
-}
-
-export function toErrorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
-}
-
-const EXPLICIT_NON_HTTP_SCHEME_RE = /^(?!https?:\/\/)[a-z][a-z0-9+.-]*:(?:\/\/|[^0-9])/i;
-
-export function normalizeBaseUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || EXPLICIT_NON_HTTP_SCHEME_RE.test(trimmed)) return null;
-  const candidate = normalizeHttpUrl(trimmed);
-  if (!candidate) return null;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
-    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
-  } catch {
-    return null;
-  }
-}
-
 export async function readExtensionState(): Promise<ExtensionStorageState> {
   const result = await chrome.storage.local.get<Record<string, unknown>>([
     STORAGE_KEYS.webAppUrl,
@@ -75,14 +51,16 @@ export async function readExtensionState(): Promise<ExtensionStorageState> {
   ]);
 
   return {
-    webAppUrl: typeof result[STORAGE_KEYS.webAppUrl] === 'string'
-      ? (result[STORAGE_KEYS.webAppUrl] as string)
-      : undefined,
+    webAppUrl:
+      typeof result[STORAGE_KEYS.webAppUrl] === 'string'
+        ? (result[STORAGE_KEYS.webAppUrl] as string)
+        : undefined,
     auth: (result[STORAGE_KEYS.auth] as ExtensionAuthState | null | undefined) ?? null,
     theme: result[STORAGE_KEYS.theme] as ExtensionThemeCache | undefined,
-    lastGroupId: typeof result[STORAGE_KEYS.lastGroupId] === 'string'
-      ? (result[STORAGE_KEYS.lastGroupId] as string)
-      : undefined,
+    lastGroupId:
+      typeof result[STORAGE_KEYS.lastGroupId] === 'string'
+        ? (result[STORAGE_KEYS.lastGroupId] as string)
+        : undefined,
   };
 }
 

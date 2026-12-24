@@ -4,26 +4,39 @@
  * ktab PocketBase v0.23+ JSVM Hooks 入口（薄路由注册层 + 全局响应头中间件）
  *
  * 业务处理器按职责拆分为独立 CommonJS 子模块（不以 .pb.js 结尾，满足 Goja VM 池隔离要求）：
- *  - ktab_lib.js     : 纯 JS SSRF 防护、RFC 6238 TOTP、Base32/64、HTML 元数据与 WebAuthn CBOR/AAGUID 工具
- *  - ktab_meta.js    : POST /api/ktab/fetch-meta（L3 站点抓取 + Cloudflare Worker 兜底）
+ *  - ktab_lib.js     : 纯 JS SSRF 防护、RFC 6238 TOTP、SHA-256、Base32/64、HTML 元数据与有界 CBOR/AAGUID 工具
+ *  - ktab_admin.js   : 首启管理员向导与成员账号管理（永久禁止公开自助注册）
+ *  - ktab_webdav.js  : 管理员专属 SQLite -> WebDAV 在线一致性备份与自动定时备份
+ *  - ktab_update.js  : 管理员专属免 docker.sock 容器内在线 OTA 热更新、GITHUB_PROXY 加速与回滚
+ *  - ktab_meta.js    : POST /api/ktab/fetch-meta（L3 逐跳防 SSRF 站点抓取 + Cloudflare Worker 兜底）
  *  - ktab_passkey.js : POST /api/ktab/auth/passkey/{options,register,login}
  *  - ktab_totp.js    : POST /api/ktab/auth/totp/{setup,verify,disable}
  */
 
-// 1. 全局响应头中间件（静态资产强缓存、HTML/SW 零缓存、CSP 允许 Chrome MV3 扩展 iframe 嵌入）
+// 1. 全局响应头中间件（静态资产强缓存、上传文件沙箱隔离、HTML/SW 零缓存、CSP 允许扩展 iframe 嵌入）
 routerUse((e) => {
   const path = (e.request && e.request.url && e.request.url.path) || "";
   const header = e.response.header();
 
-  header.set(
-    "Content-Security-Policy",
-    "frame-ancestors 'self' chrome-extension://*"
-  );
+  if (path.startsWith("/api/files/")) {
+    // 阻断直接打开用户上传的 SVG 文件触发同源脚本执行
+    header.set(
+      "Content-Security-Policy",
+      "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+    );
+  } else {
+    header.set(
+      "Content-Security-Policy",
+      "frame-ancestors 'self' chrome-extension://*"
+    );
+  }
   header.set("X-Content-Type-Options", "nosniff");
   header.set("Referrer-Policy", "strict-origin-when-cross-origin");
 
   if (path.startsWith("/assets/") || path.startsWith("/brand-icons/")) {
     header.set("Cache-Control", "public, max-age=31536000, immutable");
+  } else if (path === "/version.json") {
+    header.set("Cache-Control", "no-store, no-cache, must-revalidate");
   } else if (
     path === "/" ||
     path === "/index.html" ||
@@ -78,103 +91,6 @@ routerAdd("POST", "/api/ktab/auth/passkey/login", (e) => {
   return handlePasskeyLogin(e, { app: $app, os: $os, security: $security, lib });
 });
 
-// 5. 系统首次初始化与管理员专属用户管理（关闭公开自主注册）
-routerAdd("GET", "/api/ktab/system/status", (e) => {
-  const { handleSystemStatus } = require(__hooks + "/ktab_admin.js");
-  return handleSystemStatus(e, { app: $app });
-});
-
-routerAdd("POST", "/api/ktab/system/setup", (e) => {
-  const { handleSystemSetup } = require(__hooks + "/ktab_admin.js");
-  return handleSystemSetup(e, { app: $app, RecordCtor: Record });
-});
-
-routerAdd(
-  "GET",
-  "/api/ktab/admin/users",
-  (e) => {
-    const { handleAdminListUsers } = require(__hooks + "/ktab_admin.js");
-    return handleAdminListUsers(e, { app: $app });
-  },
-  $apis.requireAuth()
-);
-
-routerAdd(
-  "POST",
-  "/api/ktab/admin/users",
-  (e) => {
-    const { handleAdminCreateUser } = require(__hooks + "/ktab_admin.js");
-    return handleAdminCreateUser(e, { app: $app, RecordCtor: Record });
-  },
-  $apis.requireAuth()
-);
-
-routerAdd(
-  "DELETE",
-  "/api/ktab/admin/users/{id}",
-  (e) => {
-    const { handleAdminDeleteUser } = require(__hooks + "/ktab_admin.js");
-    return handleAdminDeleteUser(e, { app: $app });
-  },
-  $apis.requireAuth()
-);
-
-// 6. SQLite -> WebDAV 备份与下载（仅系统管理员可访问） + 定时自动备份 Cron
-routerAdd(
-  "GET",
-  "/api/ktab/admin/webdav/config",
-  (e) => {
-    const { handleGetWebdavConfig } = require(__hooks + "/ktab_webdav.js");
-    return handleGetWebdavConfig(e, { app: $app, os: $os, RecordCtor: Record });
-  },
-  $apis.requireAuth()
-);
-
-routerAdd(
-  "POST",
-  "/api/ktab/admin/webdav/config",
-  (e) => {
-    const { handleSaveWebdavConfig } = require(__hooks + "/ktab_webdav.js");
-    return handleSaveWebdavConfig(e, { app: $app, os: $os, RecordCtor: Record });
-  },
-  $apis.requireAuth()
-);
-
-routerAdd(
-  "POST",
-  "/api/ktab/admin/webdav/test",
-  (e) => {
-    const { handleTestWebdav } = require(__hooks + "/ktab_webdav.js");
-    return handleTestWebdav(e, { app: $app, os: $os, RecordCtor: Record });
-  },
-  $apis.requireAuth()
-);
-
-routerAdd(
-  "POST",
-  "/api/ktab/admin/webdav/backup",
-  (e) => {
-    const { handleRunWebdavBackup } = require(__hooks + "/ktab_webdav.js");
-    return handleRunWebdavBackup(e, { app: $app, os: $os, RecordCtor: Record });
-  },
-  $apis.requireAuth()
-);
-
-routerAdd(
-  "POST",
-  "/api/ktab/admin/sqlite/download",
-  (e) => {
-    const { handleDownloadSqliteBackup } = require(__hooks + "/ktab_webdav.js");
-    return handleDownloadSqliteBackup(e, { app: $app, os: $os, RecordCtor: Record });
-  },
-  $apis.requireAuth()
-);
-
-cronAdd("ktab_webdav_auto_backup", "0 * * * *", () => {
-  const { runScheduledWebdavBackup } = require(__hooks + "/ktab_webdav.js");
-  runScheduledWebdavBackup({ app: $app, os: $os });
-});
-
 // 4. TOTP 6 位动态口令自定义路由（RFC 6238 HMAC-SHA1，无 Email OTP）
 routerAdd(
   "POST",
@@ -209,3 +125,173 @@ routerAdd(
   },
   $apis.requireAuth()
 );
+
+// 5. 系统首次初始化与管理员专属用户管理（关闭公开自主注册）
+routerAdd("GET", "/api/ktab/system/status", (e) => {
+  const lib = require(__hooks + "/ktab_lib.js");
+  const { handleSystemStatus } = require(__hooks + "/ktab_admin.js");
+  return handleSystemStatus(e, { app: $app, lib });
+});
+
+routerAdd("POST", "/api/ktab/system/setup", (e) => {
+  const lib = require(__hooks + "/ktab_lib.js");
+  const { handleSystemSetup } = require(__hooks + "/ktab_admin.js");
+  return handleSystemSetup(e, { app: $app, RecordCtor: Record, lib });
+});
+
+routerAdd(
+  "GET",
+  "/api/ktab/admin/users",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleAdminListUsers } = require(__hooks + "/ktab_admin.js");
+    return handleAdminListUsers(e, { app: $app, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/users",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleAdminCreateUser } = require(__hooks + "/ktab_admin.js");
+    return handleAdminCreateUser(e, { app: $app, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "DELETE",
+  "/api/ktab/admin/users/{id}",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleAdminDeleteUser } = require(__hooks + "/ktab_admin.js");
+    return handleAdminDeleteUser(e, { app: $app, lib });
+  },
+  $apis.requireAuth()
+);
+
+// 6. SQLite -> WebDAV 备份与下载（仅系统管理员可访问） + 定时自动备份 Cron
+routerAdd(
+  "GET",
+  "/api/ktab/admin/webdav/config",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleGetWebdavConfig } = require(__hooks + "/ktab_webdav.js");
+    return handleGetWebdavConfig(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/webdav/config",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleSaveWebdavConfig } = require(__hooks + "/ktab_webdav.js");
+    return handleSaveWebdavConfig(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/webdav/test",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleTestWebdav } = require(__hooks + "/ktab_webdav.js");
+    return handleTestWebdav(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/webdav/backup",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleRunWebdavBackup } = require(__hooks + "/ktab_webdav.js");
+    return handleRunWebdavBackup(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/sqlite/download",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleDownloadSqliteBackup } = require(__hooks + "/ktab_webdav.js");
+    return handleDownloadSqliteBackup(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+cronAdd("ktab_webdav_auto_backup", "0 * * * *", () => {
+  const lib = require(__hooks + "/ktab_lib.js");
+  const { runScheduledWebdavBackup } = require(__hooks + "/ktab_webdav.js");
+  runScheduledWebdavBackup({ app: $app, os: $os, lib });
+});
+
+// 7. 容器内免 docker.sock 在线 OTA 热更新与回滚（仅系统管理员可访问） + 每 6 小时后台异步检查
+routerAdd(
+  "GET",
+  "/api/ktab/admin/update/status",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleGetUpdateStatus } = require(__hooks + "/ktab_update.js");
+    return handleGetUpdateStatus(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/update/config",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleSaveUpdateConfig } = require(__hooks + "/ktab_update.js");
+    return handleSaveUpdateConfig(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/update/check",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleCheckUpdate } = require(__hooks + "/ktab_update.js");
+    return handleCheckUpdate(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/update/apply",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleApplyUpdate } = require(__hooks + "/ktab_update.js");
+    return handleApplyUpdate(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/update/rollback",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleRollbackUpdate } = require(__hooks + "/ktab_update.js");
+    return handleRollbackUpdate(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth()
+);
+
+cronAdd("ktab_update_auto_check", "15 */6 * * *", () => {
+  const lib = require(__hooks + "/ktab_lib.js");
+  const { runScheduledUpdateCheck } = require(__hooks + "/ktab_update.js");
+  runScheduledUpdateCheck({ app: $app, os: $os, RecordCtor: Record, lib });
+});

@@ -127,12 +127,14 @@ export interface AppearanceConfig {
   glassBlur: number; // 8 - 32 px
   glassOpacity: number; // 0.42 - 0.88
   haloIntensity: number; // 0 - 0.55
-  gridColumns: 8 | 10 | 12;
+  gridColumns: 8 | 10 | 12 | 14 | 16;
   showClock: boolean;
   showSeconds: boolean;
   showCalendar: boolean;
   showGridOverlay: boolean;
   showBottomDock: boolean;
+  /** 固定到底部全局悬浮 Dock 栏的书签 ID 有序列表（随 user_settings 自动多端云同步） */
+  dockBookmarkIds?: string[];
   compactCard: boolean;
   openInNewTab: boolean;
   autoFocusSearch: boolean;

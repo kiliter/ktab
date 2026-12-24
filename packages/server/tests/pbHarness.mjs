@@ -1,11 +1,63 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HOOKS_DIR = path.resolve(__dirname, "../pb_hooks");
+const SANDBOX_TMP = fs.existsSync("/tmp") ? "/tmp" : os.tmpdir();
+
+function readCString(buf, start, len) {
+  let end = start;
+  const max = start + len;
+  while (end < max && buf[end] !== 0) end++;
+  return buf.subarray(start, end).toString("utf8");
+}
+
+function parseTarGzEntries(tarGzPath) {
+  const raw = zlib.gunzipSync(fs.readFileSync(tarGzPath));
+  const entries = [];
+  let offset = 0;
+  while (offset + 512 <= raw.length) {
+    const hdr = raw.subarray(offset, offset + 512);
+    let allZero = true;
+    for (let i = 0; i < 512; i++) {
+      if (hdr[i] !== 0) {
+        allZero = false;
+        break;
+      }
+    }
+    if (allZero) break;
+
+    const name = readCString(hdr, 0, 100);
+    const prefix = readCString(hdr, 345, 155);
+    const fullName = prefix ? `${prefix}/${name}` : name;
+    const sizeOct = readCString(hdr, 124, 12).trim();
+    const size = parseInt(sizeOct || "0", 8) || 0;
+    const typeFlag = hdr[156] === 0 ? "0" : String.fromCharCode(hdr[156]);
+    const dataStart = offset + 512;
+    const data = raw.subarray(dataStart, dataStart + size);
+    entries.push({ name: fullName, typeFlag, data });
+    offset = dataStart + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
+function findSymlinksRecursive(rootDir) {
+  const found = [];
+  function walk(dir) {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isSymbolicLink()) found.push(full);
+      else if (ent.isDirectory()) walk(full);
+    }
+  }
+  if (fs.existsSync(rootDir)) walk(rootDir);
+  return found;
+}
 
 /**
  * Loads a PocketBase Goja CommonJS hook inside an isolated `node:vm` context.
@@ -20,6 +72,10 @@ export function loadGojaHook(filename) {
     module: mod,
     exports: mod.exports,
     console,
+    __hooks: HOOKS_DIR,
+    require(target) {
+      return loadGojaHook(path.basename(String(target)));
+    },
     toString(val) {
       if (Array.isArray(val)) return Buffer.from(val).toString("utf8");
       if (Buffer.isBuffer(val)) return val.toString("utf8");
@@ -123,9 +179,9 @@ export class MockRecord {
   }
 }
 
-export function createMockPbEnv({ curlHandler } = {}) {
+export function createMockPbEnv({ curlHandler, envOverrides = {} } = {}) {
   installGojaGlobals();
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ktab-pb-test-"));
+  const tmpDir = fs.mkdtempSync(path.join(SANDBOX_TMP, "ktab-pb-test-"));
   const dataDbPath = path.join(tmpDir, "data.db");
   fs.writeFileSync(dataDbPath, Buffer.alloc(24576, 0x42)); // 24 KB dummy sqlite db
 
@@ -135,6 +191,7 @@ export function createMockPbEnv({ curlHandler } = {}) {
     ["totp_secrets", new MockCollection("totp_secrets")],
     ["passkeys", new MockCollection("passkeys")],
     ["system_webdav", new MockCollection("system_webdav")],
+    ["system_update", new MockCollection("system_update")],
   ]);
 
   const tables = new Map();
@@ -144,6 +201,7 @@ export function createMockPbEnv({ curlHandler } = {}) {
 
   const kvStore = new Map();
   const cmdCalls = [];
+  const startedCmds = [];
   const goRootCtx = { __goContext: "root" };
 
   const app = {
@@ -217,31 +275,79 @@ export function createMockPbEnv({ curlHandler } = {}) {
     },
   };
 
-  // STRICT PocketBase Goja `$os` surface — intentionally NO `stat()`!
+  // STRICT PocketBase Goja `$os` surface — intentionally NO `stat()`, and enforces Go `perm` argument on writeFile/mkdirAll!
   const mockOs = {
-    getenv: (k) => process.env[k] || "",
+    getenv: (k) =>
+      Object.prototype.hasOwnProperty.call(envOverrides, k)
+        ? String(envOverrides[k] ?? "")
+        : process.env[k] || "",
     dirFS: (dir) => ({ __dirFS: dir }),
     readFile: (p) => Array.from(fs.readFileSync(p)),
-    writeFile: (p, data) => fs.writeFileSync(p, data),
+    writeFile: (p, data, perm) => {
+      if (typeof perm !== "number" || perm <= 0) {
+        throw new Error(`PocketBase Goja os.writeFile requires positive FileMode perm, got: ${perm}`);
+      }
+      const buf = Array.isArray(data) ? Buffer.from(data) : data;
+      fs.writeFileSync(p, buf, { mode: perm });
+    },
     readDir: (p) =>
       fs.readdirSync(p).map((entryName) => ({
         name: () => entryName,
       })),
     remove: (p) => fs.unlinkSync(p),
     removeAll: (p) => fs.rmSync(p, { recursive: true, force: true }),
-    mkdir: (p) => fs.mkdirSync(p),
-    mkdirAll: (p) => fs.mkdirSync(p, { recursive: true }),
+    mkdir: (p, perm = 0o755) => fs.mkdirSync(p, { mode: perm }),
+    mkdirAll: (p, perm) => {
+      if (typeof perm !== "number" || perm <= 0) {
+        throw new Error(`PocketBase Goja os.mkdirAll requires positive FileMode perm, got: ${perm}`);
+      }
+      fs.mkdirSync(p, { recursive: true, mode: perm });
+    },
     rename: (a, b) => fs.renameSync(a, b),
-    tempDir: () => os.tmpdir(),
+    tempDir: () => SANDBOX_TMP,
     getwd: () => tmpDir,
     cmd(bin, ...args) {
       cmdCalls.push({ bin, args });
       return {
+        start() {
+          startedCmds.push({ bin, args });
+        },
         output() {
           if (bin === "stat" && args[0] === "-c" && args[1] === "%s") {
             const target = args[2];
             const st = fs.statSync(target);
             return Array.from(Buffer.from(`${st.size}\n`, "utf8"));
+          }
+          if (bin === "sha256sum" || (bin === "shasum" && args[0] === "-a")) {
+            const target = bin === "sha256sum" ? args[0] : args[2];
+            const digest = crypto
+              .createHash("sha256")
+              .update(fs.readFileSync(target))
+              .digest("hex");
+            return Array.from(Buffer.from(`${digest}  ${path.basename(target)}\n`, "utf8"));
+          }
+          if (bin === "tar") {
+            if (args[0] === "-tzf") {
+              const items = parseTarGzEntries(args[1]).map((e) => e.name);
+              return Array.from(Buffer.from(items.join("\n") + "\n", "utf8"));
+            }
+            if (args[0] === "-xzf" && args[2] === "-C") {
+              const destDir = args[3];
+              for (const ent of parseTarGzEntries(args[1])) {
+                const targetPath = path.join(destDir, ent.name);
+                if (ent.typeFlag === "5" || ent.name.endsWith("/")) {
+                  fs.mkdirSync(targetPath, { recursive: true });
+                } else {
+                  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+                  fs.writeFileSync(targetPath, ent.data);
+                }
+              }
+              return [];
+            }
+          }
+          if (bin === "find" && args[1] === "-type" && args[2] === "l") {
+            const links = findSymlinksRecursive(args[0]);
+            return Array.from(Buffer.from(links.join("\n"), "utf8"));
           }
           if (bin === "curl") {
             const out = curlHandler ? curlHandler(args) : "201";
@@ -256,12 +362,22 @@ export function createMockPbEnv({ curlHandler } = {}) {
   const security = {
     randomString(len) {
       const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+      const bytes = crypto.randomBytes(len);
       let s = "";
-      for (let i = 0; i < len; i++) s += chars[i % chars.length];
+      for (let i = 0; i < len; i++) s += chars[bytes[i] % chars.length];
       return s;
     },
     hs256(data, key) {
-      return `hs256_${String(key).slice(0, 6)}_${String(data).length}`;
+      return crypto
+        .createHmac("sha256", String(key))
+        .update(String(data))
+        .digest("hex");
+    },
+    equal(a, b) {
+      const bufA = Buffer.from(String(a ?? ""), "utf8");
+      const bufB = Buffer.from(String(b ?? ""), "utf8");
+      if (bufA.length !== bufB.length) return false;
+      return crypto.timingSafeEqual(bufA, bufB);
     },
   };
 
@@ -329,6 +445,7 @@ export function createMockPbEnv({ curlHandler } = {}) {
     RecordCtor: MockRecord,
     tables,
     cmdCalls,
+    startedCmds,
     tmpDir,
     makeEvent,
     cleanup,

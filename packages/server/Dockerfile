@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# ktab 单容器 PocketBase 镜像（不内置 Caddy，由宿主机 Lucky 负责反代与 HTTPS SSL）
+# ktab 单容器 PocketBase 服务端镜像（当仅在 packages/server 目录构建且已同步 pb_public 时使用；
+# 完整前后端一体化构建推荐使用仓库根目录 Dockerfile）
 
 ARG PB_VERSION=0.25.9
 
@@ -22,12 +23,17 @@ RUN apk add --no-cache ca-certificates curl unzip \
 
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates tzdata curl \
-    && mkdir -p /pb/pb_data /pb/pb_public /pb/pb_hooks /pb/pb_migrations
+RUN apk add --no-cache ca-certificates tzdata curl tar \
+    && mkdir -p /pb/pb_data /pb/defaults/pb_public /pb/defaults/pb_hooks /pb/defaults/pb_migrations
 
 COPY --from=downloader /usr/local/bin/pocketbase /usr/local/bin/pocketbase
-COPY pb_hooks /pb/pb_hooks
-COPY pb_migrations /pb/pb_migrations
+COPY pb_public /pb/defaults/pb_public
+COPY pb_hooks /pb/defaults/pb_hooks
+COPY pb_migrations /pb/defaults/pb_migrations
+COPY version.json /pb/defaults/version.json
+COPY entrypoint.sh /pb/entrypoint.sh
+
+RUN chmod +x /pb/entrypoint.sh
 
 WORKDIR /pb
 
@@ -36,5 +42,5 @@ EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8090/api/health > /dev/null || exit 1
 
-ENTRYPOINT ["/usr/local/bin/pocketbase"]
-CMD ["serve", "--http=0.0.0.0:8090", "--dir=/pb/pb_data", "--publicDir=/pb/pb_public", "--hooksDir=/pb/pb_hooks", "--migrationsDir=/pb/pb_migrations"]
+ENTRYPOINT ["/pb/entrypoint.sh"]
+CMD ["serve"]

@@ -157,3 +157,59 @@ test("ShortcutModal removes dead halo color picker & icon animations, and PrismS
   assert.equal(searchBar.includes("按 "), false, "Tab-switch hint must stay removed");
   assert.match(searchBar, /setShowEnginePicker\(\(v\) => !v\)/);
 });
+
+test("BottomDock & EnvHudPopover guard: right-click pin-to-dock, Gaussian magnification FX, and restored EnvHudPopover 3D tilt + sheen", () => {
+  const dock = readWebFile("components/BottomDock.tsx");
+  assert.match(dock, /Math\.exp\(-\(dx \* dx\)/, "BottomDock must use pure-GPU Gaussian fisheye magnification");
+  assert.match(dock, /emitGoldStarburst/, "BottomDock must trigger 2x Retina gold particle bursts on pin & launch");
+  assert.match(dock, /lastHandledSeqRef/, "BottomDock must deduplicate pinnedSignal.seq so arrival burst fires only once");
+  assert.match(dock, /EnvHudPopover/, "BottomDock must support upward multi-env HUD popover");
+
+  const timeoutHook = readWebFile("hooks/useTimeoutRef.ts");
+  assert.match(timeoutHook, /useMemo\(/, "useTimeoutRef must return a referentially stable useMemo object");
+
+  const menu = readWebFile("components/ContextMenu.tsx");
+  assert.match(menu, /固定到底部 Dock 栏/);
+  assert.match(menu, /从底部 Dock 栏移除/);
+
+  const envHud = readWebFile("components/EnvHudPopover.tsx");
+  assert.match(envHud, /perspective\(720px\)\s*rotateX\(/, "EnvHudPopover must restore node-like rAF 3D hover tilt");
+  assert.match(envHud, /el\.dataset\.tracking\s*=\s*'true'/, "EnvHudPopover must pause CSS transform transition during live rAF tracking");
+  assert.match(envHud, /tile-hover-sheen/, "EnvHudPopover must sweep diagonal champagne-gold foil sheen on hover");
+  assert.match(envHud, /env-tether-pulse-up/, "EnvHudPopover must render full-length flowing gold tether line");
+  assert.match(envHud, /env-hud-clip/, "EnvHudPopover must keep inner clip separate so 4-edge flowing gold rim is unclipped");
+
+  const css = readWebFile("index.css");
+  assert.match(css, /\.env-hud-surface::after[\s\S]*?conic-gradient\([\s\S]*?var\(--prism-angle\)/, "EnvHudPopover must animate 4-edge hot-stamped champagne-gold flowing border");
+
+  const topDock = readWebFile("components/TopDock.tsx");
+  assert.match(topDock, /role="tab"[\s\S]*?onClick=\{\(\) => onSelectGroup\(g\.id\)\}/, "TopDock group capsule outer container must bind full-pill click & double-click");
+});
+
+test("Online OTA Update & Static Asset Cache Refresh Banner guard: zero backdrop-filter, zero idle animations, and SW /version.json bypass", () => {
+  const banner = readWebFile("components/AssetUpdateBanner.tsx");
+  assert.match(banner, /立即刷新/, "AssetUpdateBanner must expose an explicit refresh button");
+  assert.equal(/backdrop-blur/.test(banner), false, "AssetUpdateBanner must not introduce backdrop-filter");
+  assert.equal(/animate-ping|animate-pulse/.test(banner), false, "AssetUpdateBanner must not run infinite ping/pulse animations");
+
+  const topDock = readWebFile("components/TopDock.tsx");
+  assert.equal(
+    /hasSystemUpdate[\s\S]{0,160}animate-(?:ping|pulse)/.test(topDock),
+    false,
+    "TopDock update notification dot must stay static with 0 idle infinite CSS animations"
+  );
+
+  const updateTab = readWebFile("components/settings/UpdateTab.tsx");
+  assert.match(updateTab, /GITHUB_PROXY/, "UpdateTab must allow configuring GITHUB_PROXY");
+  assert.match(updateTab, /onRequestConfirm/, "UpdateTab online upgrade/rollback must confirm via ConfirmDialog");
+  assert.equal(/window\.confirm/.test(updateTab), false, "UpdateTab must never call native window.confirm");
+  assert.equal(/backdrop-blur/.test(updateTab), false, "UpdateTab must keep zero backdrop-filter for 120fps modal scroll");
+
+  const hook = readWebFile("hooks/useStaticAssetUpdatePrompt.ts");
+  assert.match(hook, /vite:preloadError/, "Static asset prompt must intercept Vite lazy chunk skew errors");
+  assert.match(hook, /BroadcastChannel/, "Static asset prompt must notify sibling open tabs after OTA update");
+
+  const sw = fs.readFileSync(path.resolve(__dirname, "../public/sw.js"), "utf8");
+  assert.match(sw, /\/version\.json/, "Service Worker must bypass caching for live /version.json probes");
+  assert.match(sw, /PURGE_CACHES/, "Service Worker must support PURGE_CACHES message");
+});

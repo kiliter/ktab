@@ -1,15 +1,23 @@
 /**
  * ktab Cloudflare Worker — 海外站点 L3 元数据与 Favicon 抓取兜底服务
- * - 强制校验 X-Ktab-Secret 共享密钥（常量时间比对）
- * - 严格 SSRF 防护（拒绝内网、回环、链路本地、IPv6 私有地址及非 http/https 协议）
- * - 逐跳手动重定向校验（redirect: "manual"，最多 3 跳，每跳严格校验 SSRF 拦截内网跳转）
- * - 提取页面 <title> / og:title 与最佳高分 Favicon，并可选转为 Base64 Data URI
+ * - 复用 @ktab/shared 的 SSRF 8×16-bit IPv6/IPv4 校验、单遍实体解码 HTML 提取器与查表 Base64 编码
+ * - 强制校验 X-Ktab-Secret 共享密钥（SHA-256 定长归一化常量时间比对）
+ * - 逐跳手动重定向校验（redirect: "manual"，最多 3 跳，跳转前释放前序流）
+ * - 流式硬限制 HTML（<=120KB，遇 </head> 立即提前断流）与图标（<=256KB）体积，拒绝非 2xx 错误页污染标题
  */
+import {
+  bytesToBase64,
+  extractHtmlMeta,
+  resolveRelativeHttpUrl,
+  validateSafePublicUrl,
+  type ParsedHttpUrl,
+} from '@ktab/shared';
 
 export interface Env {
   KTAB_CF_WORKER_SECRET: string;
 }
 
+const MAX_HTML_BYTES = 120_000;
 const MAX_ICON_BYTES = 262_144; // 256KB
 const FETCH_TIMEOUT_MS = 6_000;
 const MAX_REDIRECTS = 3;
@@ -18,90 +26,44 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 class SsrfRedirectError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "SsrfRedirectError";
+    this.name = 'SsrfRedirectError';
   }
 }
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
   });
 }
 
-function timingSafeEqual(a: string, b: string): boolean {
-  if (!a || !b || a.length !== b.length) return false;
+async function verifySharedSecret(provided: string, expected: string): Promise<boolean> {
+  if (!provided || !expected) return false;
+  const encoder = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(provided)),
+    crypto.subtle.digest('SHA-256', encoder.encode(expected)),
+  ]);
+  const a = new Uint8Array(hashA);
+  const b = new Uint8Array(hashB);
   let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < a.byteLength; i++) {
+    diff |= a[i]! ^ b[i]!;
   }
   return diff === 0;
 }
 
-function isBlockedIpv4(host: string): boolean {
-  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!m) return /^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host);
-  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
-  if ([a, b, c, d].some((n) => n > 255)) return true;
-  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && (b === 168 || b === 0)) return true;
-  return a === 198 && (b === 18 || b === 19);
-}
-
-function validateSafeUrl(raw: string): URL | null {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  if (url.username || url.password) return null;
-
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-  if (
-    !host ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host.endsWith(".home.arpa")
-  ) {
-    return null;
-  }
-  if (host.includes(":")) {
-    if (
-      host === "::1" ||
-      host === "::" ||
-      /^f[cd][0-9a-f]{2}:/i.test(host) ||
-      /^fe[89ab][0-9a-f]:/i.test(host) ||
-      host.includes("::ffff:")
-    ) {
-      return null;
-    }
-    return url;
-  }
-  if (isBlockedIpv4(host) || !host.includes(".")) return null;
-  return url;
-}
-
-/**
- * 带逐跳 SSRF 防护的手动重定向抓取（最多 MAX_REDIRECTS 跳），严防 30x 跳转到内网/云元数据地址
- */
 async function safeFetchWithRedirects(
-  initialUrl: URL,
+  initialUrl: ParsedHttpUrl,
   headers: Record<string, string>,
   timeoutMs: number
-): Promise<{ response: Response; finalUrl: URL }> {
+): Promise<{ response: Response; finalUrl: ParsedHttpUrl }> {
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const res = await fetch(currentUrl.href, {
       headers,
-      redirect: "manual",
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
 
@@ -109,133 +71,175 @@ async function safeFetchWithRedirects(
       return { response: res, finalUrl: currentUrl };
     }
 
-    const location = res.headers.get("location");
+    const location = res.headers.get('location');
     if (!location) {
       return { response: res, finalUrl: currentUrl };
     }
+    await res.body?.cancel().catch(() => {});
+
     if (hop === MAX_REDIRECTS) {
-      throw new SsrfRedirectError("Too many redirects");
+      throw new SsrfRedirectError('Too many redirects');
     }
 
-    let resolvedNext: string;
-    try {
-      resolvedNext = new URL(location, currentUrl).href;
-    } catch {
-      throw new SsrfRedirectError("Blocked or invalid redirect URL");
+    const resolvedNext = resolveRelativeHttpUrl(currentUrl, location);
+    const checkNext = validateSafePublicUrl(resolvedNext);
+    if (!checkNext.ok) {
+      throw new SsrfRedirectError('Blocked redirect to private or invalid URL');
     }
-
-    const safeNext = validateSafeUrl(resolvedNext);
-    if (!safeNext) {
-      throw new SsrfRedirectError("Blocked redirect to private or invalid URL");
-    }
-    currentUrl = safeNext;
+    currentUrl = checkNext.parsed;
   }
 
-  throw new SsrfRedirectError("Too many redirects");
+  throw new SsrfRedirectError('Too many redirects');
 }
 
-function extractMeta(html: string, base: URL): { title: string; iconUrl: string } {
-  const snippet = html.slice(0, 200_000);
-  const rawTitle =
-    snippet.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ||
-    snippet.match(/<meta[^>]+(?:property|name)=["'](?:og:title|twitter:title)["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
-    base.hostname;
-  const title = rawTitle
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, " ")
-    .trim();
+async function readBoundedHtmlHead(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    return (await res.text()).slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let html = '';
 
-  const candidates: Array<{ url: string; score: number }> = [];
-  const linkRe = /<link\b[^>]*>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = linkRe.exec(snippet)) !== null) {
-    const tag = m[0];
-    const rel = tag.match(/\brel=["']([^"']+)["']/i)?.[1]?.toLowerCase() || "";
-    const href = tag.match(/\bhref=["']([^"']+)["']/i)?.[1] || "";
-    if (!href || (!rel.includes("icon") && !rel.includes("apple-touch-icon"))) continue;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      total += value.byteLength;
+      html += decoder.decode(value, { stream: true });
+      if (/<\/head\s*>/i.test(html)) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    html += decoder.decode();
+    return html.slice(0, maxBytes);
+  } finally {
     try {
-      const resolved = new URL(href, base).href;
-      let score = rel.includes("apple-touch-icon") ? 80 : 50;
-      if (/\.svg(\?|$)/i.test(resolved) || tag.toLowerCase().includes("image/svg")) score += 95;
-      else if (/\.png(\?|$)/i.test(resolved)) score += 15;
-      candidates.push({ url: resolved, score });
+      reader.releaseLock();
     } catch {
-      // ignore invalid href
+      // ignore
     }
   }
-  candidates.sort((a, b) => b.score - a.score);
-  return {
-    title: title || base.hostname,
-    iconUrl: candidates[0]?.url || `${base.origin}/favicon.ico`,
-  };
 }
 
-function arrayBufferToBase64(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
+async function readBoundedBytes(res: Response, maxBytes: number): Promise<Uint8Array | null> {
+  const cl = Number(res.headers.get('content-length') || '0');
+  if (cl > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    return null;
   }
-  return btoa(binary);
+  if (!res.body) {
+    const buf = await res.arrayBuffer();
+    return buf.byteLength > 0 && buf.byteLength <= maxBytes ? new Uint8Array(buf) : null;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+
+  if (total === 0) return null;
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return merged;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method !== "POST") {
-      return jsonResponse({ error: "Method Not Allowed" }, 405);
+    if (request.method !== 'POST') {
+      return jsonResponse({ error: 'Method Not Allowed' }, 405);
     }
 
-    const secret = request.headers.get("X-Ktab-Secret") || "";
-    if (!env.KTAB_CF_WORKER_SECRET || !timingSafeEqual(secret, env.KTAB_CF_WORKER_SECRET)) {
-      return jsonResponse({ error: "Unauthorized" }, 401);
+    const secret = request.headers.get('X-Ktab-Secret') || '';
+    if (!(await verifySharedSecret(secret, env.KTAB_CF_WORKER_SECRET || ''))) {
+      return jsonResponse({ error: 'Unauthorized' }, 401);
     }
 
     let body: { url?: string };
     try {
       body = (await request.json()) as { url?: string };
     } catch {
-      return jsonResponse({ error: "Invalid JSON body" }, 400);
+      return jsonResponse({ error: 'Invalid JSON body' }, 400);
     }
 
-    const safeUrl = validateSafeUrl(String(body.url || "").trim());
-    if (!safeUrl) {
-      return jsonResponse({ error: "Blocked or invalid URL" }, 400);
+    const urlCheck = validateSafePublicUrl(String(body.url || '').trim());
+    if (!urlCheck.ok) {
+      return jsonResponse({ error: urlCheck.reason }, 400);
     }
+    const safeUrl = urlCheck.parsed;
 
     try {
       const { response: res, finalUrl } = await safeFetchWithRedirects(
         safeUrl,
         {
-          "User-Agent": "Mozilla/5.0 (compatible; ktab-meta-worker/1.0)",
-          Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+          'User-Agent': 'Mozilla/5.0 (compatible; ktab-meta-worker/1.0)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
         },
         FETCH_TIMEOUT_MS
       );
 
-      const html = await res.text();
-      const { title, iconUrl } = extractMeta(html, finalUrl);
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        return jsonResponse(
+          {
+            error: `Upstream HTTP ${res.status}`,
+            upstreamStatus: res.status,
+            title: finalUrl.hostname,
+            iconUrl: `${finalUrl.origin}/favicon.ico`,
+          },
+          502
+        );
+      }
 
-      let iconDataUrl = "";
-      const safeIconUrl = validateSafeUrl(iconUrl);
-      if (safeIconUrl) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      const html =
+        !ct || ct.includes('text/html') || ct.includes('application/xhtml')
+          ? await readBoundedHtmlHead(res, MAX_HTML_BYTES)
+          : '';
+      const { title, iconUrl } = extractHtmlMeta(html, finalUrl);
+
+      let iconDataUrl = '';
+      const iconCheck = validateSafePublicUrl(iconUrl);
+      if (iconCheck.ok) {
         try {
           const { response: iconRes } = await safeFetchWithRedirects(
-            safeIconUrl,
-            { "User-Agent": "ktab-icon-fetcher/1.0", Accept: "image/*,*/*;q=0.8" },
+            iconCheck.parsed,
+            { 'User-Agent': 'ktab-icon-fetcher/1.0', Accept: 'image/*,*/*;q=0.8' },
             4_000
           );
           if (iconRes.ok) {
-            const buf = await iconRes.arrayBuffer();
-            if (buf.byteLength > 0 && buf.byteLength <= MAX_ICON_BYTES) {
-              const rawCt = iconRes.headers.get("content-type") || "";
-              const mime = rawCt.split(";")[0].trim().toLowerCase();
-              const safeMime = mime.startsWith("image/") ? mime : "image/x-icon";
-              iconDataUrl = `data:${safeMime};base64,${arrayBufferToBase64(buf)}`;
+            const bytes = await readBoundedBytes(iconRes, MAX_ICON_BYTES);
+            if (bytes) {
+              const rawCt = iconRes.headers.get('content-type') || '';
+              const mime = rawCt.split(';')[0]!.trim().toLowerCase();
+              const safeMime = mime.startsWith('image/') ? mime : 'image/x-icon';
+              iconDataUrl = `data:${safeMime};base64,${bytesToBase64(bytes)}`;
             }
+          } else {
+            await iconRes.body?.cancel().catch(() => {});
           }
         } catch {
           // 图标抓取失败或重定向命中内网地址时安全跳过，不影响返回标题
@@ -247,7 +251,7 @@ export default {
         iconUrl,
         iconDataUrl,
         finalUrl: finalUrl.href,
-        source: "cf-worker",
+        source: 'cf-worker',
       });
     } catch (err) {
       if (err instanceof SsrfRedirectError) {
@@ -255,7 +259,7 @@ export default {
       }
       return jsonResponse(
         {
-          error: "Upstream fetch failed",
+          error: 'Upstream fetch failed',
           detail: err instanceof Error ? err.message : String(err),
           title: safeUrl.hostname,
           iconUrl: `${safeUrl.origin}/favicon.ico`,

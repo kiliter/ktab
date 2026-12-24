@@ -4,17 +4,16 @@
 
 ---
 
-## 一、核心视觉语言与晶透琉璃烫金融合体系（v1.1.2）
+## 一、核心视觉语言与零实时模糊高透晶面烫金体系（v1.2.5 / v1.2.6）
 
-`ktab` 将**清透光学琉璃玻璃**（壁纸呼吸通透感，支持设置滑块实时微调）与**商务烫金名片工艺**（四角 `1px` 直折角细金线 `┌ ┐ └ ┘` + 边缘渐隐菱形细金线暗纹 + 渐隐金线分隔 + 哑光香槟古铜金描边胶囊）合二为一，并随壁纸亮度自动切换亮/暗双态：
+`ktab` 将**零 `backdrop-filter` 高透晶面琉璃**（光学多层渐变高光 + 壁纸呼吸通透感，彻底消除大面积实时模糊 GPU 合成瓶颈）与**商务烫金名片工艺**（四角 `1px` 直折角细金线 `┌ ┐ └ ┘` + 悬停流动菱形细金线暗纹 + 渐隐金线分隔 + 哑光香槟古铜金描边胶囊 + 2x Retina 鼠标粒子系统）合二为一，并随壁纸亮度自动切换亮/暗双态：
 
-- **亮壁纸主态（清透琉璃 + 蚀刻香槟金丝）**：
-  - 晶透基底：`rgba(255, 255, 255, calc(--glass-opacity + 0.32))` 叠加对角玻璃高光与 `backdrop-filter: blur(calc(--glass-blur + 2px)) saturate(160%)`，壁纸云霞柔和透出且不发灰、不发黄；
+- **亮壁纸主态（高透晶面 + 蚀刻香槟金丝）**：
+  - 晶透基底：`rgba(255, 255, 255, ...)` 多层对角镜面高光渐变（**全站 `0` 个 `backdrop-filter: blur(...)`**），壁纸柔和透出且大弹窗/网格 120fps 零合成卡顿；
   - 极细浅香槟金外框：`1px solid rgba(194, 168, 120, 0.52)` + 顶部晶莹内高光 `inset 0 1px 0 rgba(255, 255, 255, 0.72)`；
-  - 四角直折角压印（`.hud-corners`）：零额外 DOM，纯 CSS 在磁贴、日历与多环境浮层四角绘制 `1px × 7px` 尖锐直角金线 `┌ ┐ └ ┘`（`#B3935C`）；
-  - 菱形格纹暗纹（Guilloché Lattice）：磁贴右下角及多环境面板/日历/搜索框右侧绘制边缘渐隐的 `45° / -45°` 细金菱格暗纹；
-  - 渐隐金线分隔（`.gold-hairline-divider`）与哑光香槟金描边胶囊（`border-[#DDD0B6] text-[#8E7347]`）；
-  - 多环境面板（`.env-hud-surface`）采用 `rgba(255,255,255,0.88→0.78)` + `blur(20px)` 高清晰琉璃层，兼顾玻璃纵深感与底层高对比图标遮蔽清晰度。
+  - 四角直折角压印（`.hud-corners`）：零额外 DOM，纯 CSS 在磁贴、日历与多环境浮层四角绘制 `1px × 7px` 尖锐直角金线 `┌ ┐ └ ┘`（`#B3935C`），悬停仅通过纯 GPU `opacity` + `transform: scale(1.036)` 扩张锁定（零 `inset`/`background-size` Layout+Paint 动画）；
+  - 悬停流动菱形暗纹（`diamond-lattice-flow`）：空闲态收缩至 `inset: 0` 且零运行动画，仅在 `:hover::before` 扩展至 `-20px` 并挂载 `will-change: transform` 驱动无缝对角流动；
+  - 渐隐金线分隔（`.gold-hairline-divider`）与哑光香槟金描边胶囊（`border-[#DDD0B6] text-[#8E7347]`）。
 - **暗壁纸自适应态（`[data-wp-tone="dark"]` · 熏黑琉璃 + 淡香槟金细线）**：
   - 半透熏黑琉璃 `rgba(26, 24, 21, 0.56→0.42)` + 细香槟金边 `rgba(212, 188, 138, 0.36)` + 四角 `1px` 淡金直折角（`#DFC695`）+ `13%` 蚀刻菱格暗纹 + 暖雪白墨色 `#FAF7F0`。
 
@@ -35,17 +34,14 @@
 - **品牌标识纯净**：`packages/web/src/components/KtabLogo.tsx` 仅展示雪白香槟金几何 `K` 徽章 + `ktab` 字标，严禁添加 `FAST` 等多余后缀徽章。
 
 ### 1.3 壁纸明暗自适应墨色（`useWallpaperTone` + `data-wp-tone`）
-- **采样算法**（`packages/web/src/utils/wallpaperTone.ts`）：通过 `32×18` 离屏 Canvas 对壁纸执行加权感知亮度采样（上方权重 `1.5`、中部 `1.2`、底部 `0.8`），平均亮度 `< 0.54` 判定为 `'dark'`，否则为 `'light'`。
-- **同步命中零闪烁**：`preloadWallpapers()` 在后台完成全部分组与壁纸库图片的 `img.decode()` 及亮度预热并写入模块级 `toneCache`；`useWallpaperTone()` 在渲染期直接同步读取 `toneCache`，切换分组时根节点 `<div data-wp-tone={wallpaperTone}>` 瞬时切换墨色与玻璃透明度，零二次重渲染闪烁。
+- **采样算法**（`packages/web/src/utils/wallpaperTone.ts`）：复用全局单例 `32×18` 离屏 Canvas 对已解码壁纸 `HTMLImageElement` 执行加权感知亮度采样（上方权重 `1.5`、中部 `1.2`、底部 `0.8`），平均亮度 `< 0.54` 判定为 `'dark'`，否则为 `'light'`。
+- **持久化预种与去重零闪烁**：启动时通过 `seedWallpaperTones()` 直接灌入壁纸记录已持久化的 `dominantTone`，并通过 `pendingToneMap` 合并并发采样请求；`preloadWallpapers()` 解码后直接传入同一 `Image` 实例采样（消除二次 `new Image()` 重复解码），切换分组时 `<div data-wp-tone={wallpaperTone}>` 瞬时切换墨色。
 
-### 1.4 持久双缓冲 GPU 壁纸池（`packages/web/src/components/DaylightCanvas.tsx`）
-- **架构原理**：`App.tsx` 计算所有分组与全局默认壁纸的去重集合 `wallpaperPool`（通常 2~5 张）传入 `DaylightCanvas`。所有壁纸以 `<img key={url} className="wp-pool-layer">` 常驻 DOM，**绝不在切分组时销毁重建 `<img>` 或等待 `decode()` 回调**。
-- **纯 GPU 合成切换**：
-  - 激活图层：`opacity: 1; transform: translate3d(0, 0, 0) scale(1.01); zIndex: 2`
-  - 非激活图层：`opacity: 0; transform: translate3d(±1.6%, 0, 0) scale(1.035); zIndex: 1`
-  - `.wp-pool-layer` 仅对 `opacity`（`280ms`）与 `transform`（`360ms`）做原生 CSS transition，高频连点多个分组时由浏览器合成器 0ms 原生打断重定向。
-- **无读回琥珀光刃**：切换壁纸时触发 `280ms` 半透明琥珀金渐变光束（`.wp-laser-from-right` / `.wp-laser-from-left`），纯 `translate3d` 驱动，**严禁使用 `clip-path: polygon(...)` 与 `mix-blend-mode: screen`**。
-- **程序化光影兜底**：无图片壁纸时回退 `packages/web/src/components/LiquidPrismCanvas.tsx`，并已接入 `visibilitychange` 事件在后台标签页自动暂停 `requestAnimationFrame`。
+### 1.4 持久双缓冲 GPU 壁纸池（`packages/web/src/components/DaylightCanvas.tsx`）与 2x Retina 粒子画布（`GoldParticleCanvas.tsx`）
+- **壁纸池架构**：`DaylightCanvas` 采用自定义 `React.memo` 比较器（仅监听 4 个壁纸相关配置字段），所有壁纸以 `<img key={url} className="wp-pool-layer">` 常驻 DOM，**仅对当前激活及正在淡出的过渡图层动态设置 `willChange: 'opacity, transform'`**，释放静止隐藏壁纸的 GPU 显存锁。
+- **无读回琥珀光刃**：切换壁纸时触发 `280ms` 半透明琥珀金渐变光束（`.wp-laser-from-right` / `.wp-laser-from-left`），纯 `translate3d` 驱动。
+- **按需懒加载程序化光影**：`LiquidPrismCanvas.tsx` 通过 `React.lazy` 按需分包（默认图片壁纸下不加载），内部缓存背景/暗角渐变、预烘焙 210px 光标聚光精灵、复用 12 顶点投影数组并在 `reducedMotion` 静止后自动停帧。
+- **零 GC 2x Retina 粒子系统（`GoldParticleCanvas.tsx`）**：严格锁定 `dpr = Math.min(window.devicePixelRatio || 1, 2)` 与逻辑 CSS 宽高，使用预分配定长对象池（`trailPool`/`sparkPool`/`ripplePool` Swap-and-Pop 回收，运行时 0 对象分配）、静态 `GOLD_SOLID` + `ctx.globalAlpha`（0 字符串拼接）、预烘焙 2x 光标星晕精灵（0 每帧 `createRadialGradient`）、内联无三角函数 `drawFourPointStarFast`/`drawDiamondFast`、包围盒脏矩形 `clearRect`，以及空闲态 30fps `dt` 归一化降频 + `pointermove`/`pointerdown`/切组 0ms 瞬时唤醒 120fps。
 
 ---
 
@@ -62,8 +58,8 @@
 - 纯本地计算（`packages/web/src/data/calendarData.ts`），支持中国法定节假日 `休`/`班` 角标、农历、二十四节气、国际节日与未来 60 天倒计时。**严禁引入任何 iCloud/CalDAV 日历同步功能**。
 
 ### 2.3 独立时钟 `HeroClock`（`packages/web/src/components/HeroClock.tsx`）
-- 拆分为 `React.memo` 独立子组件，内部独享 `1000ms` `setInterval`，避免每秒跳秒触发 `App` 及全部磁贴重渲染。
-- 居中极简排版（无两侧翼块、无时钟下方冗余日期胶囊）：`hours` 与 `minutes` 单独应用 `tracking-[-0.045em]`，秒数使用正字距 `tracking-[0.06em]` 且绝不继承负字距；使用轻量 CSS `text-shadow` 替代 `filter: drop-shadow`，空闲无限动画数为 `0`。
+- 拆分为 `React.memo` 独立子组件，内部独享 `1000ms` `setInterval` 并在 `visibilitychange` 后台标签页隐藏时自动暂停定时器、切回前台立即同步唤醒。
+- **纯 GPU 合成器秒数进度条**：底部秒数进度条采用 `transform: scaleX(...)` + `origin-left` + `transition-transform` 驱动（严禁对 `width` 做每秒过渡动画触发主线程 Layout + Paint），空闲无限动画数为 `0`。
 
 ### 2.4 命令搜索栏 `PrismSearchBar`（`packages/web/src/components/PrismSearchBar.tsx`）
 - 支持快捷键 `⌘K` / `Ctrl+K` / `/` 聚焦、`Tab` 循环切换搜索引擎、`Esc` 清空并失焦。
@@ -72,17 +68,20 @@
 - 动效节制：`.prism-search-shell::before` 的 `prism-spin` 旋转光带**仅在 `[data-focused="true"]` 时运行**，失焦静默态 0 动画开销；外圈光晕使用零模糊径向渐变（禁止 `filter: blur(14px)`）。
 
 ### 2.5 宽屏矩阵与 V1 纯净磁贴 `ShortcutCard`（`packages/web/src/components/ShortcutCard.tsx`）
-- **网格规范**：`<main className="ktab-scroll ktab-scroll-mask">` 独立纵向滚动，内置 `max-w-[1280px] mx-auto px-6 pt-11 pb-24`，支持 `8 / 10 / 12` 列配置（默认 `10` 列，`gap-x-5 gap-y-4`），上下边缘采用 `.ktab-scroll-mask` 光学羽化渐隐。
+- **网格规范**：`<main className="ktab-scroll">` 独立纵向滚动，内置 `max-w-[1260px] mx-auto px-6 pt-[68px]`，支持 `10 / 12 / 14 / 16` 列配置（默认 `14` 列，`gap-x-2.5 gap-y-5`）。
 - **切组 3D 波浪入场动画**：切换分组时递增 `gridSwitchSeq`，依据切换方向（`tabSwitchDir`）对每张卡片外层容器挂载 `.tile-wave-next` / `.tile-wave-prev` 纯 GPU `transform` + `opacity` 3D 斜向波浪级联入场（`--tile-delay` 上限 `200ms`，采用 `animation-fill-mode: backwards` 保证动画结束后 `transform` 归零不干扰 `@dnd-kit`）。
-- **纯净磁贴外观**：标准高度 `96px`（紧凑模式 `88px`），卡片内仅呈现原版图标 + 单行标题 + 悬停右上角编辑铅笔按钮；**严禁出现左上角 `Layers` 角标、右上角灰点、底部多环境圆点或卡片内斜切/坍缩分割**。
+- **紧致图标对齐方砖外观**：将 `.tech-tile` 收紧为与图标等比对齐的 `58×58px`（紧凑模式 `50×50px`）圆角方形晶透烫金方砖（内置 `34×34px` 原版图标，四边等距 `12px` 留白，彻底消除宽矩形两侧大面积空底），节点标题以纯白字体（`#FFFFFF` + 细腻深色 `text-shadow` 描边衬影）居中置于方砖正下方，悬停右上角浮现圆形编辑铅笔按钮；**严禁出现左上角 `Layers` 角标、右上角灰点、底部多环境圆点或卡片内斜切/坍缩分割**。
 - **防边缘悬停抖动**：外层 `.tile-hit-zone` 保持物理静止负责接管鼠标事件，内层 `.tech-tile` 独立执行 3D 抬升与倾斜，彻底消除光标停留在磁贴底边 `2px` 处反复触发进出抖动。
 - **零回流双端 3D 倾斜（v1.1.0 根治多环境卡片不晃动）**：`onMouseEnter` 单次缓存 `outerRef.current.getBoundingClientRect()` 至 `rectRef`；`handleMouseMove` **不再因 `envDockOpen` 短路**，而是通过原生 DOM 归属校验 `outerRef.current?.contains(e.target as Node)` 天然排除已 Portal 到 `document.body` 的多环境浮层坐标，并在 `rectRef.current` 为空时惰性补读，确保单环境与多环境卡片（含从浮层滑回卡片）均通过 `requestAnimationFrame` 零 `setState` 丝滑驱动 3D 倾斜与 `--mx`/`--my` 24K 烫金流光。
 - **拖拽排序零偏移**：`@dnd-kit` `<DragOverlay>` 必须通过 `createPortal(..., document.body)` 挂载到 `document.body`，且 `.ktab-scroll` **严禁设置 `contain: layout`**，确保拖拽浮层与碰撞矩形 100% 与视口对齐。
 
-### 2.6 Portaled 18K 烫金多环境 HUD 列表 `EnvHudPopover`（`packages/web/src/components/EnvHudPopover.tsx`）
-- **双层防抖结构与浮层自身 3D 晃动（v1.1.0）**：
+### 2.6 Portaled 18K 烫金多环境 HUD 列表 `EnvHudPopover`（`packages/web/src/components/EnvHudPopover.tsx`）与悬浮快捷栏 `BottomDock`（`packages/web/src/components/BottomDock.tsx`）
+- **双层防抖结构与浮层自身节点同款 3D 晃动 + 扫光（v1.2.7 恢复并升级）**：
   - **外层静止容器（`.env-hud-dock`）**：经 `createPortal(..., document.body)` 挂载，承担 `position: fixed` 坐标（`left`/`top`/`bottom`/`width`）、隐形悬停桥接带（`-top-5`/`-bottom-5`）、18K 金针系泊线（`.env-tether-beam`）以及 `onMouseEnter={onKeepOpen}` / `onMouseLeave={onScheduleClose}` 与 `onMouseMove={(e) => e.stopPropagation()}`，**外层绝不施加 3D 倾斜**，从根源杜绝边缘抖动及与 `bottom` 向上翻转定位冲突。
-  - **内层 3D 烫金面板（`.env-hud-surface`）**：独立持有 `surfaceRef` 与 `rectRef`，`onMouseEnter` 单次缓存尺寸，`onMouseMove` 经 `requestAnimationFrame`（零 React `setState`）更新 `--mx`/`--my` 24K 流光与克制微倾 `perspective(760px) rotateX(±4.5deg) rotateY(±4.5deg) translateY(-1.5px)`，`onMouseLeave` 与组件卸载时严格取消 `rAF` 并复位 `transform`。
+  - **内层 3D 烫金面板（`.env-hud-surface`）**：在全站 0 `backdrop-filter` 基线下，恢复与网格节点完全一致的 120fps `requestAnimationFrame` 实时 3D 倾斜（`perspective(720px) rotateX(...) rotateY(...) translateY(-5px) scale(1.024)`，跟手期间挂载 `data-tracking="true"` 暂停 CSS `transform` transition 消除滞后，移出恢复 `260ms` 弹性回正）、`--mx`/`--my` 24K 径向聚光与边框流光、`.tile-hover-sheen` 对角香槟金扫光光刃，以及 `inset: 7px` + `scale(1.015)` 防圆角裁切的四角 `1px` 直折角金线锁定。
+- **悬浮晶透香槟金 `BottomDock`（`packages/web/src/components/BottomDock.tsx`）**：
+  - **跨分组全局固定与零迁移多端云同步**：固定列表有序保存在 `AppearanceConfig.dockBookmarkIds`，随 `user_settings` 自动同步至 IndexedDB、`localStorage` 快映、`BroadcastChannel`、JSON 备份与 PocketBase 云端；支持网格节点右键「固定到底部 Dock 栏 / 从底部 Dock 栏移除」、直接拖拽网格卡片入栏（`useDroppable` 磁吸高亮），以及 Dock 内右键左移/右移排序、定位所属空间分组与移除。
+  - **120fps 纯 GPU 高斯鱼眼波浪放大与特效联动**：鼠标横滑时通过 `rAF` 计算高斯距离权重驱动 `translate3d(pushX, liftY, 0) scale(...) rotateX/Y(...)` 抛物线抬升与邻位自然推开（0 Flexbox 宽高重排、0 React `setState`），叠加 `--dock-mx`/`--dock-my` 24K 游标流光边框、悬停流动菱格暗纹、新入栏 3D 弹簧跃入 + 金色冲击波光环 + 2x Retina 粒子星爆（`emitGoldStarburst`）、点击双跳弹性启动与向上弹出的多环境 `EnvHudPopover`。
 - **行悬停零重渲染**：行悬停 **100% 使用纯 CSS Tailwind `group/row` 工具类**，常态为温润珠光白瓷/哑光曜石内嵌卡，悬停瞬切曜石黑底 `#161411`（暗壁纸 `#0D0C0A`）+ 18K 金边与香槟金箭头，严禁引入 `hoveredEnvId` 等 React state，维持 0 重渲染、120fps 跟手滑动。
 - **智能上下翻转与防裁切**（`ShortcutCard.tsx` `computePopoverCoords`）：
   - 翻转判定：`openAbove = spaceBelow < estH + 20 && rect.top > spaceBelow`（`estH = Math.min(392, 52 + envs.length * 54)`）。
@@ -98,64 +97,42 @@
 | `z-10` | `<main>` 磁贴网格 | 独立滚动书签矩阵 |
 | `z-20` | `AuthPage` / 拖拽占位槽 | 全屏登录视图 / 拖拽中槽位 |
 | `z-30` | `TopDock` + 时钟 + 搜索栏外层 | 固定顶部导航与命令区 |
-| `z-40` | `CalendarWidget` / `PrismSearchBar` / 激活磁贴 | 左上角日历、搜索框与当前展开 HUD 的磁贴 |
+| `z-40` | `CalendarWidget` / `BottomDock` / `PrismSearchBar` / 激活磁贴 | 左上角日历、底部悬浮 Dock 栏、搜索框与当前展开 HUD 的磁贴 |
 | `z-50` | Toast 通知 / 搜索下拉 / 顶栏用户菜单 | 轻反馈提示与顶栏下拉浮层 |
 | `z-[70]` | `ModalShell` | `SettingsModal`、`ShortcutModal`、`QuickCaptureModal` 统一弹窗层 |
 | `z-[105]` | `EnvHudPopover` | Portaled 多环境 HUD 浮层 |
 | `z-[110]` | `@dnd-kit` `<DragOverlay>` | Portaled 拖拽跟随磁贴 |
 | `z-[120]` | `ContextMenu` | 右键菜单（`useLayoutEffect` 实测高宽动态夹紧 + `max-h-[calc(100vh-24px)]`） |
+| `z-[140]` | `AssetUpdateBanner` | 前端静态资源缓存滞后悬浮一键刷新胶囊（0 `backdrop-filter`、0 空闲无限动画） |
 | `z-[150]` | `ConfirmDialog` | 全局最高层级二次确认弹窗 |
 
 - **嵌套 `Escape` 键隔离**：`ConfirmDialog.tsx` 在捕获阶段（`capture: true`）拦截 `Escape` 并执行 `e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();`；`ModalShell.tsx` 监听顶部检查 `if (e.defaultPrevented) return;`，确保顶层确认弹窗存在时按 `Esc` 仅关闭确认框，绝不误关底层设置/编辑弹窗。
 
 ---
 
-## 三、前端模块化代码组织（Round 2 解耦终态）
+## 三、前端模块化代码组织（v1.2.6 解耦与按需分包终态）
 
-为彻底消除巨石组件（God Components），`packages/web/src/` 按职责划分为 4 个领域层：
+为彻底消除巨石文件并最大化首屏加载与渲染性能，`packages/web/src/` 划分为清晰的职责模块，并对低频重组件（`SettingsModal`、`ShortcutModal`、`QuickCaptureModal`、`AuthPage`、`SetupWizardPage`、`LiquidPrismCanvas`）实施 `React.lazy` 按需分包 + 按钮悬停预取（0ms 打开延迟）：
 
-```mermaid
-flowchart TB
-  App["App.tsx (639行 · 编排与视图)"]
-  subgraph Hooks["src/hooks/ (4个高内聚 Hooks)"]
-    H1["useWorkspacePersistence.ts<br/>0ms fastSnap + IDB水合 + 500ms防抖落盘"]
-    H2["useWorkspaceSync.ts<br/>PocketBase SyncEngine + SSE + BroadcastChannel"]
-    H3["useExtensionBridgeSync.ts<br/>KTAB_READY / AUTH_SYNC / 700ms延迟THEME_SYNC"]
-    H4["useWorkspaceActions.ts<br/>书签/分组/壁纸CRUD + 分数排序 + Tombstone + 导入导出"]
-  end
-  subgraph UI["src/components/ui/ (3个复用原语)"]
-    U1["ModalShell.tsx (遮罩/Esc隔离)"]
-    U2["OtpCodeInput.tsx (6位TOTP输入)"]
-    U3["SegmentedControl.tsx (通用分段器)"]
-  end
-  subgraph Settings["src/components/settings/ (5个独立Tab)"]
-    S1["GeneralTab.tsx"]
-    S2["AppearanceTab.tsx"]
-    S3["SearchTab.tsx"]
-    S4["AccountTab.tsx (含TOTP scrollIntoView)"]
-    S5["BackupTab.tsx"]
-  end
-  subgraph CoreUI["核心工作台组件"]
-    C1["DaylightCanvas.tsx (GPU壁纸池)"]
-    C2["TopDock.tsx (全宽三列)"]
-    C3["HeroClock.tsx (独立跳秒)"]
-    C4["PrismSearchBar.tsx"]
-    C5["ShortcutCard.tsx + EnvHudPopover.tsx"]
-    C6["CalendarWidget.tsx / ContextMenu.tsx / ConfirmDialog.tsx"]
-  end
-
-  App --> Hooks
-  App --> CoreUI
-  Settings --> UI
-  CoreUI --> UI
-```
+- **网络与鉴权领域层**：
+  - [`src/api/ktabHttpClient.ts`](../packages/web/src/api/ktabHttpClient.ts)：统一 `ktabFetchJson`、`ktabRequestJson`、`createAuthedPbClient`、`extractApiError` 与 `normalizeServerUrl`。
+  - [`src/auth/`](../packages/web/src/auth/)：`sessionClient.ts`（首启探测/登录/会话刷新）、`passkeyClient.ts`（WebAuthn 注册与登录）、`totpClient.ts`（RFC 6238 TOTP 绑定/验证/关闭）、`adminUsersClient.ts`（管理员成员管理）、`webdavClient.ts`（SQLite WebDAV 备份）、`updateClient.ts`（容器内免 `docker.sock` 在线热更新与回滚），由 `webauthnClient.ts` 提供向后兼容聚合出口。
+- **Hooks 与动作拆分**：
+  - [`src/hooks/actions/`](../packages/web/src/hooks/actions/)：将原 770 行动作巨石拆分为 `useBookmarkActions.ts`、`useGroupWallpaperActions.ts`、`useBackupActions.ts`，所有回调通过 `latestSnapshotRef` + `useCallback` 保持引用恒定，配合 `App.tsx` 中 `useMemo` 化的 `visibleBookmarkIds`，确保 `ShortcutCard`、`TopDock`、`PrismSearchBar` 的 `React.memo` 100% 命中。
+  - [`src/hooks/useStaticAssetUpdatePrompt.ts`](../packages/web/src/hooks/useStaticAssetUpdatePrompt.ts) & [`src/utils/staticCacheRefresh.ts`](../packages/web/src/utils/staticCacheRefresh.ts)：零定时轮询开销的四重前端静态资源缓存滞后检测（首屏空闲 `/version.json` 编译版本对账、`visibilitychange` 60s 节流构建指纹复核、Vite `vite:preloadError` 懒加载分包失效防白屏拦截、Service Worker `waiting` 与跨标签页 `BroadcastChannel('ktab-asset-watch')` 热更通知），触发右上角 [`AssetUpdateBanner.tsx`](../packages/web/src/components/AssetUpdateBanner.tsx) 一键清空 `CacheStorage` + 更新 SW + 刷新 HTML 缓存。
+  - [`src/hooks/useTimeoutRef.ts`](../packages/web/src/hooks/useTimeoutRef.ts) & [`useDismissibleLayer.ts`](../packages/web/src/hooks/useDismissibleLayer.ts)：统一管理带自动清理的定时器与仅在浮层打开时挂载的点击外部/`Escape` 关闭监听。
+- **弹窗与表单子模块**：
+  - [`src/components/auth/AuthCardLayout.tsx`](../packages/web/src/components/auth/AuthCardLayout.tsx)：`AuthPage` 与 `SetupWizardPage` 共享的光学卡片、服务端节点折叠面板与顶置状态横幅。
+  - [`src/components/shortcut/`](../packages/web/src/components/shortcut/)：`ShortcutCatalogGrid.tsx`（116 款应用库网格）与 `ShortcutCustomForm.tsx`（自定义/多环境编辑表单）。
+  - [`src/components/settings/UpdateTab.tsx`](../packages/web/src/components/settings/UpdateTab.tsx)：MoviePilot V3 风格在线热更新与回滚设置面板（支持 `GITHUB_PROXY` 加速、`GITHUB_TOKEN`、发布通道切换、`bootId` 进程轮换等待与自动清缓存刷新，所有升级/回滚均经 `ConfirmDialog.tsx` 二次确认）。
+  - [`src/components/settings/account/`](../packages/web/src/components/settings/account/)：`PasskeySection.tsx`、`TotpSection.tsx`（配合 [`src/utils/qrCodeSvg.ts`](../packages/web/src/utils/qrCodeSvg.ts) 零依赖生成真实 ISO/IEC 18004 标准矢量二维码）与 `AdminUsersSection.tsx`。
 
 ### 复用规则（新增代码必须遵守）
-1. **新增弹窗**：统一包裹 `src/components/ui/ModalShell.tsx`，禁止手写重复的固定遮罩与 `Escape` 监听。
-2. **新增 6 位数字验证码输入**：复用 `src/components/ui/OtpCodeInput.tsx`（支持粘贴填充、自动进格、退格回跳、满位触发回调）。
-3. **新增互斥开关/列数切换器**：复用 `src/components/ui/SegmentedControl.tsx`。
-4. **URL 格式化、首字徽章、强调色板**：统一从 `@ktab/shared` 导入 `formatShortHost`、`normalizeHttpUrl`、`deriveFallbackLetters`、`ACCENT_COLOR_PALETTE`、`GROUP_ACCENT_PALETTE`、`PROJECT_ENV_TONES`，禁止在 `packages/web` 内重复定义。
-5. **所有异步定时器**：任何 `window.setTimeout` 必须存入 `useRef` 并在组件卸载或重触发前显式 `clearTimeout`（参考 Round 3 闭环 19/19 零泄漏基线）。
+1. **新增弹窗**：统一包裹 `src/components/ui/ModalShell.tsx` 的 `header`/`footer` 固定插槽，禁止手写重复遮罩或在外层直接写 `overflow-y-auto`。
+2. **新增下拉/气泡关闭逻辑**：复用 `src/hooks/useDismissibleLayer.ts`（`open === false` 时 0 全局监听）。
+3. **新增 6 位数字验证码或互斥分段器**：分别复用 `src/components/ui/OtpCodeInput.tsx` 与 `SegmentedControl.tsx`。
+4. **URL 格式化、Base64 编解码、私网判断、HTML 解析、首字徽章**：统一从 `@ktab/shared` 导入，服务端请求统一走 `src/api/ktabHttpClient.ts`，禁止重复造轮子。
+5. **所有异步定时器**：统一使用 `src/hooks/useTimeoutRef.ts`（或在 `useEffect` cleanup 中显式 `clearTimeout`），严禁裸 `setTimeout`。
 
 ---
 
@@ -170,7 +147,7 @@ flowchart TB
 | 卡片区常态 `filter: blur()` 图层数 | `35` 层 | **`0` 层** | **`<= 0`** |
 | 全局常态 `filter: drop-shadow()` 图层数 | `74` 层 | **`0` 层** | **`<= 0`** |
 | 卡片常态 `transform-style: preserve-3d` | `35` 层 | **`0` 层** | **`<= 0`** |
-| 工作台空闲 DOM 节点总数 | `740` 节点 | **`565` 节点** | **`<= 620` 节点** |
+| 工作台空闲 DOM 节点总数 | `740` 节点 | **`260 ~ 565` 节点（v1.2.6 实测初始工作台 260 节点）** | **`<= 620` 节点** |
 | 空装饰 `<div>` 数量 | `213` 个 | **`38` 个（-82.2%）** | **`<= 60` 个（每卡 `<= 1`）** |
 | 高频 12 次切分组（含壁纸）P95 帧耗时 | `183.3ms`（4 次 Long Task） | **`16.8ms`（0 次 Long Task）** | **`<= 20ms`（0 次 >33ms 掉帧）** |
 | 6 行多环境 HUD 快速扫滑最大帧耗时 | `549.9ms` | **`16.8ms`（-96.9%）** | **`<= 20ms`（0 React 重渲染）** |

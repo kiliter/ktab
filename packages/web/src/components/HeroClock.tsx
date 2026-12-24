@@ -8,20 +8,55 @@ interface Props {
 
 /**
  * Isolated monumental clock component: ticks every second without re-rendering App or the bookmark grid.
- * Zero idle infinite CSS animations & zero offscreen filter: drop-shadow layers (uses lightweight text-shadow).
+ * - Uses pure GPU compositor `transform: scaleX(...)` for the seconds progress bar (0 main-thread Layout/Paint).
+ * - Pauses interval automatically when tab is hidden (`visibilitychange`) and syncs immediately on return.
  */
 export const HeroClock: React.FC<Props> = React.memo(({ showSeconds, wallpaperTone }) => {
   const [clock, setClock] = useState(() => new Date());
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(new Date()), 1000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+
+    const startTicking = () => {
+      if (timer !== null) window.clearInterval(timer);
+      setClock(new Date());
+      timer = window.setInterval(() => {
+        if (!document.hidden) {
+          setClock(new Date());
+        }
+      }, 1000);
+    };
+
+    const stopTicking = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopTicking();
+      } else {
+        startTicking();
+      }
+    };
+
+    if (!document.hidden) {
+      startTicking();
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stopTicking();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
 
   const isDarkWp = wallpaperTone === 'dark';
   const hours = String(clock.getHours()).padStart(2, '0');
   const minutes = String(clock.getMinutes()).padStart(2, '0');
   const seconds = clock.getSeconds();
+  const secondScale = Math.max(0.04, seconds / 59);
 
   return (
     <section className="w-full flex items-center justify-center mb-4 select-none">
@@ -57,8 +92,8 @@ export const HeroClock: React.FC<Props> = React.memo(({ showSeconds, wallpaperTo
             }`}
           >
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#D9C7A3] via-[#B89A62] to-[#8E7347] transition-all duration-700"
-              style={{ width: `${Math.max(4, (seconds / 59) * 100)}%` }}
+              className="w-full h-full rounded-full origin-left bg-gradient-to-r from-[#D9C7A3] via-[#B89A62] to-[#8E7347] transition-transform duration-700 ease-out"
+              style={{ transform: `scaleX(${secondScale.toFixed(4)})` }}
             />
           </div>
         )}

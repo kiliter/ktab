@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -11,10 +11,10 @@ import {
 import { formatShortHost, generatePbId, normalizeHttpUrl } from '@ktab/shared';
 import {
   isRunningInExtensionHost,
-  requestFaviconFromExtension,
   requestOpenTabsFromExtension,
   type ExtensionOpenTab,
 } from '../bridge/extensionBridge';
+import { useTimeoutRef } from '../hooks/useTimeoutRef';
 import { resolveSiteMetaAndIcon } from '../icons/iconResolver';
 import type { BookmarkItem, GroupItem, UserSession } from '../types';
 import { ModalShell } from './ui/ModalShell';
@@ -26,6 +26,29 @@ interface Props {
   userSession: UserSession | null;
   onClose: () => void;
   onCaptureBookmarks: (items: BookmarkItem[]) => void;
+}
+
+const CAPTURE_CONCURRENCY = 4;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+
+  const runWorker = async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx]!);
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, () => runWorker())
+  );
+  return results;
 }
 
 export const QuickCaptureModal: React.FC<Props> = ({
@@ -44,14 +67,8 @@ export const QuickCaptureModal: React.FC<Props> = ({
   const [loadingTabs, setLoadingTabs] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'capturing' | 'done'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const closeTimerRef = useRef<number | null>(null);
+  const closeTimer = useTimeoutRef();
   const inExtension = isRunningInExtensionHost();
-
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
-    };
-  }, []);
 
   const loadBrowserTabs = useCallback(async () => {
     if (!inExtension) return;
@@ -61,7 +78,6 @@ export const QuickCaptureModal: React.FC<Props> = ({
       const tabs = await requestOpenTabsFromExtension(2500);
       if (tabs && tabs.length > 0) {
         setOpenTabs(tabs);
-        // Pre-select the first open webpage tab for 1-click capture
         setSelectedTabIds(new Set([tabs[0].id]));
       } else {
         setOpenTabs([]);
@@ -77,10 +93,7 @@ export const QuickCaptureModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (!open) {
-      if (closeTimerRef.current) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
+      closeTimer.clear();
       return;
     }
     setTargetGroup(activeGroupId || groups[0]?.id || '');
@@ -92,13 +105,14 @@ export const QuickCaptureModal: React.FC<Props> = ({
     if (inExtension) {
       void loadBrowserTabs();
     }
-  }, [open, activeGroupId, groups, inExtension, loadBrowserTabs]);
+  }, [open, activeGroupId, groups, inExtension, loadBrowserTabs, closeTimer]);
 
   if (!open) return null;
 
   const hasCustomUrl = Boolean(customUrl.trim());
   const selectedTabs = openTabs.filter((t) => selectedTabIds.has(t.id));
-  const canSubmit = phase === 'idle' && Boolean(targetGroup) && (hasCustomUrl || selectedTabs.length > 0);
+  const canSubmit =
+    phase === 'idle' && Boolean(targetGroup) && (hasCustomUrl || selectedTabs.length > 0);
 
   const toggleTab = (tabId: number) => {
     setSelectedTabIds((prev) => {
@@ -117,59 +131,55 @@ export const QuickCaptureModal: React.FC<Props> = ({
     }
   };
 
+  const resolveSingleBookmark = async (
+    rawUrl: string,
+    rawTitle: string
+  ): Promise<BookmarkItem | null> => {
+    const normalizedUrl = normalizeHttpUrl(rawUrl);
+    if (!normalizedUrl) return null;
+    // 单一走 4 级图标瀑布流：优先 0ms 命中 L1 官方矢量原版图标，未命中再自动走 L2 扩展 WebP 压缩 / L3 / L4
+    const resolved = await resolveSiteMetaAndIcon(normalizedUrl, {
+      currentTitle: rawTitle.trim(),
+      serverUrl: userSession?.serverUrl,
+      authToken: userSession?.token,
+    });
+    return {
+      id: generatePbId(),
+      groupId: targetGroup,
+      title: rawTitle.trim() || resolved.title || formatShortHost(normalizedUrl),
+      url: normalizedUrl,
+      iconType: resolved.iconType,
+      iconValue: resolved.iconValue,
+      accentColor: resolved.accentColor,
+      sourceTag: resolved.sourceTag,
+      subtitle: formatShortHost(normalizedUrl),
+      updatedAtMs: Date.now(),
+    };
+  };
+
   const handleCapture = async () => {
     if (!canSubmit) return;
     setPhase('capturing');
     setErrorMsg(null);
 
     try {
-      const created: BookmarkItem[] = [];
+      let created: BookmarkItem[];
 
       if (hasCustomUrl) {
-        const normalizedUrl = normalizeHttpUrl(customUrl);
-        const resolved = await resolveSiteMetaAndIcon(normalizedUrl, {
-          currentTitle: customTitle.trim(),
-          serverUrl: userSession?.serverUrl,
-          authToken: userSession?.token,
-        });
-        created.push({
-          id: generatePbId(),
-          groupId: targetGroup,
-          title: customTitle.trim() || resolved.title || formatShortHost(normalizedUrl),
-          url: normalizedUrl,
-          iconType: resolved.iconType,
-          iconValue: resolved.iconValue,
-          accentColor: resolved.accentColor,
-          sourceTag: resolved.sourceTag,
-          subtitle: formatShortHost(normalizedUrl),
-          updatedAtMs: Date.now(),
-        });
-      } else {
-        for (const tab of selectedTabs) {
-          const normalizedUrl = normalizeHttpUrl(tab.url);
-          const [extIcon, resolved] = await Promise.all([
-            requestFaviconFromExtension(normalizedUrl, { size: 64, allowIntranetFetch: false }),
-            resolveSiteMetaAndIcon(normalizedUrl, {
-              currentTitle: tab.title,
-              serverUrl: userSession?.serverUrl,
-              authToken: userSession?.token,
-            }),
-          ]);
-
-          const hasUploadedIcon = Boolean(extIcon?.dataUrl);
-          created.push({
-            id: generatePbId(),
-            groupId: targetGroup,
-            title: tab.title.trim() || resolved.title || formatShortHost(normalizedUrl),
-            url: normalizedUrl,
-            iconType: hasUploadedIcon ? 'uploaded' : resolved.iconType,
-            iconValue: extIcon?.dataUrl || resolved.iconValue,
-            accentColor: resolved.accentColor,
-            sourceTag: hasUploadedIcon ? 'L2 扩展缓存' : resolved.sourceTag,
-            subtitle: formatShortHost(normalizedUrl),
-            updatedAtMs: Date.now(),
-          });
+        const single = await resolveSingleBookmark(customUrl, customTitle);
+        if (!single) {
+          setErrorMsg('请输入有效的 http:// 或 https:// 网址');
+          setPhase('idle');
+          return;
         }
+        created = [single];
+      } else {
+        const batchResults = await mapWithConcurrency(
+          selectedTabs,
+          CAPTURE_CONCURRENCY,
+          (tab) => resolveSingleBookmark(tab.url, tab.title)
+        );
+        created = batchResults.filter((item): item is BookmarkItem => item !== null);
       }
 
       if (created.length === 0) {
@@ -179,9 +189,7 @@ export const QuickCaptureModal: React.FC<Props> = ({
 
       onCaptureBookmarks(created);
       setPhase('done');
-      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = window.setTimeout(() => {
-        closeTimerRef.current = null;
+      closeTimer.schedule(() => {
         setPhase('idle');
         setCustomUrl('');
         setCustomTitle('');

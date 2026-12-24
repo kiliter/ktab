@@ -8,6 +8,9 @@
     "deploy": "npx wrangler deploy",
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "@ktab/shared": "workspace:*"
+  },
   "devDependencies": {
     "typescript": "~5.7.2"
   }

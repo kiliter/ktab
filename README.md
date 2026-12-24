@@ -15,16 +15,21 @@
 ```text
 ktab/
 ├── AGENTS.md            # AI Agent 协作总纲、全局 10 条铁律与 .wiki 强制维护契约
+├── Dockerfile           # 生产级多阶段一体化单容器镜像（内置 /pb/defaults 与 /pb/entrypoint.sh 进程守护器）
+├── docker-compose.yml   # 生产级单目录挂载（pb_data）一键部署编排
 ├── .wiki/               # 工程知识库（架构、UI/性能预算、服务端规范、扩展桥接、踩坑红线、ADR、迭代台账）
 ├── packages/
 │   ├── shared/          # @ktab/shared：跨端 Schema、15位 PB ID 生成、Fractional 排序、LWW+Tombstone 合并、Bridge 协议、URL 工具
-│   ├── web/             # @ktab/web：Local-First React + Tailwind v4 PWA 前端
+│   ├── web/             # @ktab/web：Local-First React + Tailwind v4 PWA 前端（含在线更新设置与静态缓存刷新检测）
 │   ├── extension/       # @ktab/extension：极薄 Chrome MV3 扩展壳（0ms 防白屏 + iframe + 右键/Popup 一键收藏）
-│   ├── server/          # 单容器 PocketBase（Dockerfile、docker-compose.yml、自动建表迁移、模块化 JSVM Hooks）
+│   ├── server/          # 单容器 PocketBase（entrypoint.sh 守护器、自动建表迁移、模块化 JSVM Hooks）
 │   └── cf-worker/       # 可选：Cloudflare Worker 海外站点标题/图标 L3 兜底服务（逐跳 manual 重定向 SSRF 防护）
 ├── scripts/
-│   └── sync-brand-icons.mjs  # 离线品牌图标库索引生成脚本（brand-index.json）
+│   ├── sync-brand-icons.mjs   # 离线品牌图标库索引生成脚本（brand-index.json）
+│   ├── write-version-json.mjs # 生成统一版本元数据 version.json
+│   └── pack-ota-release.mjs   # 打包单包原子 OTA 在线更新归档（ktab-ota-v*.tar.gz + .sha256）
 └── .github/workflows/
+    ├── release.yml      # v* 标签自动发布多架构 GHCR Docker 镜像 + ktab-ota-v*.tar.gz 在线热更新包
     ├── deploy-web.yml   # main 分支推送自动构建并 rsync 至 pb_public（纯前端更新零容器重启）
     └── release-ext.yml  # ext-v* 标签自动打包并发布 Chrome 扩展 GitHub Release
 ```
@@ -97,13 +102,13 @@ cp .env.example .env
 TZ=Asia/Shanghai
 PB_PORT=8090
 
-# 你的正式 HTTPS 访问地址（与 Lucky 配置一致，无尾斜杠）
-KTAB_APP_URL=https://tab.yourdomain.com
+# 对外访问地址（可选；默认留空自动适配当前访问地址）
+KTAB_APP_URL=
 
-# WebAuthn Passkey 配置
-KTAB_RP_ID=tab.yourdomain.com
+# WebAuthn Passkey 配置（默认留空自动适配模式：自动识别本机 localhost 与 Lucky 反代 HTTPS 域名，换域名免改配置；注意浏览器不支持 127.0.0.1 等纯 IP）
+KTAB_RP_ID=
 KTAB_RP_NAME=ktab
-KTAB_RP_ORIGINS=https://tab.yourdomain.com
+KTAB_RP_ORIGINS=
 
 # 使用 `openssl rand -hex 32` 生成的高熵随机密钥
 KTAB_CHALLENGE_SECRET=请替换为64位随机十六进制字符串
@@ -113,19 +118,21 @@ KTAB_CF_WORKER_URL=
 KTAB_CF_WORKER_SECRET=
 ```
 
-### 步骤二：放置前端静态文件并启动容器
+### 步骤二：一键启动容器与网页端在线热更新
+
+镜像已内置完整前端静态资源与 `/pb/entrypoint.sh` 容器内进程守护器，生产环境**只需挂载 `pb_data` 一个持久化目录**（且**无需挂载 `/var/run/docker.sock`**）：
 
 ```bash
-# 将前端构建产物同步至挂载目录 pb_public/
-mkdir -p pb_data pb_public
-# （本地构建后 scp/rsync packages/web/dist/ 到 /opt/ktab/pb_public/，或交由 GitHub Actions 自动部署）
-
-# 启动单容器 PocketBase
+# 直接拉取预构建镜像（ghcr.io/kiliter/ktab:latest）或本地多阶段构建启动
 docker compose up -d --build
 
-# 查看启动日志与自动迁移状态
+# 查看守护进程与自动迁移日志
 docker compose logs -f ktab
 ```
+
+后续升级只需使用管理员账号打开网页右上角 **「设置 → 系统更新」**：
+- 支持在界面配置 **`GITHUB_PROXY`** 国内下载加速前缀（如 `https://ghfast.top`）、可选 `GITHUB_TOKEN` 与稳定版/预览版通道；
+- 点击 **「立即在线更新」** 后，后端将自动校验 `.sha256` 签名、创建升级前 SQLite 快照备份，并由容器内守护进程在 1~3 秒内原地热切换（8 秒健康自检不过自动回滚上一版本）；其他已打开的浏览器标签页也会自动检测到静态资源更新并弹出 **「立即刷新」** 按钮。
 
 首次启动时，PocketBase 会自动执行 `pb_migrations/1700000001_init_ktab.js`，自动创建以下 6 张严格按用户隔离（`@request.auth.id != "" && user = @request.auth.id`）的数据集合：
 

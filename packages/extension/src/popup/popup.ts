@@ -1,6 +1,7 @@
 import {
   deriveFallbackLetters,
   formatShortHost,
+  isValidPbId,
   type ProjectEnvTone,
 } from '@ktab/shared';
 import { captureFaviconL2, type CapturedFaviconResult } from '../image.js';
@@ -45,6 +46,15 @@ const setupFeedbackEl = document.getElementById('setup-feedback') as HTMLDivElem
 let activeTabUrl = '';
 let activeAuth: ExtensionAuthState | null = null;
 let capturedIcon: CapturedFaviconResult = { ok: false, sourceTag: 'L4 首字徽章' };
+let userEditedGroupSelection = false;
+let closeWindowTimer: number | null = null;
+
+function clearCloseTimer(): void {
+  if (closeWindowTimer !== null) {
+    window.clearTimeout(closeWindowTimer);
+    closeWindowTimer = null;
+  }
+}
 
 function setFeedback(el: HTMLDivElement, text: string, kind: 'success' | 'error' | null): void {
   el.textContent = text;
@@ -54,22 +64,37 @@ function setFeedback(el: HTMLDivElement, text: string, kind: 'success' | 'error'
   }
 }
 
-function renderGroups(groups: SyncedGroup[], preferredId?: string): void {
-  groupSelectEl.innerHTML = '';
-  const list =
-    groups.length > 0 ? groups : [{ id: 'default', name: '默认分组' }];
+function groupsSignature(groups: readonly SyncedGroup[]): string {
+  return groups.map((g) => `${g.id}:${g.name}:${g.sortOrder ?? 0}`).join('|');
+}
 
-  for (const g of list) {
+function renderGroups(groups: SyncedGroup[], preferredId?: string): void {
+  const validGroups = groups.filter((g) => isValidPbId(g.id));
+  groupSelectEl.innerHTML = '';
+
+  if (validGroups.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '常用工作台（保存时自动初始化）';
+    groupSelectEl.appendChild(opt);
+    return;
+  }
+
+  for (const g of validGroups) {
     const opt = document.createElement('option');
     opt.value = g.id;
     opt.textContent = g.name;
     groupSelectEl.appendChild(opt);
   }
 
-  if (preferredId && list.some((g) => g.id === preferredId)) {
+  if (preferredId && validGroups.some((g) => g.id === preferredId)) {
     groupSelectEl.value = preferredId;
   }
 }
+
+groupSelectEl.addEventListener('change', () => {
+  userEditedGroupSelection = true;
+});
 
 function renderIconPreview(dataUrl: string | undefined, fallbackTitle: string): void {
   iconPreviewEl.innerHTML = '';
@@ -84,6 +109,7 @@ function renderIconPreview(dataUrl: string | undefined, fallbackTitle: string): 
 }
 
 function showSetupView(canReturnToCapture: boolean): void {
+  clearCloseTimer();
   captureViewEl.classList.add('hidden');
   setupViewEl.classList.remove('hidden');
   if (canReturnToCapture) {
@@ -139,26 +165,32 @@ async function initPopup(): Promise<void> {
   pageUrlTextEl.textContent = activeTabUrl;
   renderIconPreview(undefined, initialTitle);
 
-  // Capture L2 favicon & compress to WebP (<=128px) in parallel with refreshing remote groups
-  const faviconPromise = captureFaviconL2(activeTabUrl, {
+  // Decoupled pipelines: local L2 /_favicon/ paints immediately in ~10ms without waiting for remote PB groups
+  void captureFaviconL2(activeTabUrl, {
     size: 64,
     maxSize: 128,
     fallbackFavIconUrl: currentTab?.favIconUrl,
     allowHostFetch: false,
+  }).then((favResult) => {
+    capturedIcon = favResult;
+    iconSourceTagEl.textContent = favResult.sourceTag;
+    renderIconPreview(favResult.dataUrl, titleInputEl.value);
   });
 
-  const groupsPromise = fetchPocketBaseGroups(activeAuth);
+  const prevSig = groupsSignature(activeAuth.groups);
+  void fetchPocketBaseGroups(activeAuth).then(async (liveGroups) => {
+    if (!liveGroups || liveGroups.length === 0 || !activeAuth) return;
+    const nextSig = groupsSignature(liveGroups);
+    const keepChoice = userEditedGroupSelection
+      ? groupSelectEl.value || state.lastGroupId
+      : state.lastGroupId;
 
-  const [favResult, liveGroups] = await Promise.all([faviconPromise, groupsPromise]);
-  capturedIcon = favResult;
-  iconSourceTagEl.textContent = favResult.sourceTag;
-  renderIconPreview(favResult.dataUrl, titleInputEl.value);
-
-  if (liveGroups && liveGroups.length > 0) {
-    activeAuth = { ...activeAuth, groups: liveGroups };
-    await saveAuthState(activeAuth);
-    renderGroups(liveGroups, state.lastGroupId);
-  }
+    if (nextSig !== prevSig) {
+      activeAuth = { ...activeAuth, groups: liveGroups };
+      await saveAuthState(activeAuth);
+      renderGroups(liveGroups, keepChoice);
+    }
+  });
 }
 
 captureFormEl.addEventListener('submit', async (event) => {
@@ -190,10 +222,13 @@ captureFormEl.addEventListener('submit', async (event) => {
       sourceTag: capturedIcon.sourceTag,
       environment: envLabel ? { label: envLabel, tone: envTone } : undefined,
     });
-    await saveLastGroupId(groupId);
+    if (groupId && isValidPbId(groupId)) {
+      await saveLastGroupId(groupId);
+    }
     setFeedback(captureFeedbackEl, '已收藏并实时同步到全部设备', 'success');
     submitBtnEl.textContent = '收藏成功';
-    window.setTimeout(() => window.close(), 950);
+    clearCloseTimer();
+    closeWindowTimer = window.setTimeout(() => window.close(), 950);
   } catch (err) {
     const msg = toErrorMessage(err, '收藏失败，请稍后重试');
     setFeedback(captureFeedbackEl, msg, 'error');
