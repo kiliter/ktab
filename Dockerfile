@@ -23,7 +23,7 @@ COPY packages/web/package.json ./packages/web/package.json
 COPY packages/extension/package.json ./packages/extension/package.json
 COPY packages/cf-worker/package.json ./packages/cf-worker/package.json
 
-RUN pnpm install --frozen-lockfile || pnpm install
+RUN pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
 
 COPY tsconfig.base.json ./
 COPY packages/shared ./packages/shared

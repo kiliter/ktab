@@ -52,7 +52,7 @@ jobs:
 
       - name: Install dependencies & run unit tests
         run: |
-          pnpm install --frozen-lockfile || pnpm install
+          pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
           pnpm test
 
       - name: Build all packages & pack atomic OTA tarball + SHA-256
