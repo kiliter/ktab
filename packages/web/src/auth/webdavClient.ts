@@ -131,6 +131,146 @@ export async function triggerWebdavBackup(
   };
 }
 
+export interface WebdavRemoteBackupItem {
+  fileName: string;
+  sizeBytes: number;
+  lastModified: string;
+  lastModifiedMs: number;
+  isKtabBackup: boolean;
+}
+
+export interface WebdavDraftCredentials {
+  url?: string;
+  username?: string;
+  password?: string;
+  remoteDir?: string;
+}
+
+export interface WebdavRestoreResult {
+  ok: boolean;
+  fileName: string;
+  restoredSizeBytes?: number;
+  preRestoreBackup?: string;
+  previousInstanceId?: string;
+  restarting: boolean;
+  networkDisconnected?: boolean;
+  message: string;
+}
+
+export async function listWebdavBackups(
+  serverUrl: string,
+  token: string,
+  draft?: WebdavDraftCredentials
+): Promise<{
+  ok: boolean;
+  httpCode?: number;
+  remoteDir?: string;
+  backups: WebdavRemoteBackupItem[];
+  message: string;
+}> {
+  const { status, data } = await ktabFetchJson<{
+    ok?: boolean;
+    httpCode?: number;
+    remoteDir?: string;
+    backups?: WebdavRemoteBackupItem[];
+    message?: string;
+  }>(serverUrl, '/api/ktab/admin/webdav/backups', {
+    method: 'POST',
+    token,
+    body: draft || {},
+  });
+  if (!data) {
+    throw new Error(`读取 WebDAV 备份列表失败 (HTTP ${status})`);
+  }
+  return {
+    ok: Boolean(data.ok),
+    httpCode: typeof data.httpCode === 'number' ? data.httpCode : undefined,
+    remoteDir: data.remoteDir,
+    backups: Array.isArray(data.backups) ? data.backups : [],
+    message: data.message || (data.ok ? '已加载 WebDAV 备份列表' : '读取备份列表失败'),
+  };
+}
+
+export async function restoreWebdavBackup(
+  serverUrl: string,
+  token: string,
+  payload: { fileName: string } & WebdavDraftCredentials
+): Promise<WebdavRestoreResult> {
+  const endpoint = `${normalizeServerUrl(serverUrl)}/api/ktab/admin/webdav/restore`;
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: token,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // PocketBase restoreBackup() 调用 execve 原地替换进程时可能中断当前 HTTP 连接；
+    // 返回 networkDisconnected: true，调用方必须比对新旧 instanceId 变化后才认定恢复成功（防断网误清库）。
+    return {
+      ok: true,
+      fileName: payload.fileName,
+      restarting: true,
+      networkDisconnected: true,
+      message: `正在确认服务端从 ${payload.fileName} 完成进程重启...`,
+    };
+  }
+
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    fileName?: string;
+    restoredSizeBytes?: number;
+    preRestoreBackup?: string;
+    previousInstanceId?: string;
+    restarting?: boolean;
+    message?: string;
+  } | null;
+
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.message || `从 WebDAV 恢复备份失败 (HTTP ${res.status})`);
+  }
+
+  return {
+    ok: true,
+    fileName: data.fileName || payload.fileName,
+    restoredSizeBytes: data.restoredSizeBytes,
+    preRestoreBackup: data.preRestoreBackup,
+    previousInstanceId:
+      typeof data.previousInstanceId === 'string' && data.previousInstanceId
+        ? data.previousInstanceId
+        : undefined,
+    restarting: data.restarting !== false,
+    networkDisconnected: false,
+    message: data.message || `已从 ${payload.fileName} 恢复数据库，正在等待服务重启...`,
+  };
+}
+
+/**
+ * 探测服务端当前进程内存代际 ID（/api/ktab/system/status -> instanceId）。
+ * 遵循 PIT-33：恢复重启期间必须比对 instanceId 发生真实变化，严禁仅凭裸 /api/health 200 判定重启完成。
+ */
+export async function probeServerInstanceId(serverUrl: string): Promise<string | null> {
+  try {
+    const { ok, data } = await ktabFetchJson<{ instanceId?: string }>(
+      serverUrl,
+      '/api/ktab/system/status',
+      {
+        method: 'GET',
+        cache: 'no-store',
+      }
+    );
+    if (!ok || !data || typeof data.instanceId !== 'string' || !data.instanceId) {
+      return null;
+    }
+    return data.instanceId;
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadSqliteBackup(
   serverUrl: string,
   token: string

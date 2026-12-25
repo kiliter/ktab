@@ -204,6 +204,8 @@ export class MockRecord {
 export function createMockPbEnv({
   curlHandler,
   getentHandler,
+  unzipHandler,
+  restoreHandler,
   envOverrides = {},
 } = {}) {
   installGojaGlobals();
@@ -232,6 +234,7 @@ export function createMockPbEnv({
   const kvStore = new Map();
   const cmdCalls = [];
   const startedCmds = [];
+  const restoreCalls = [];
   const goRootCtx = { __goContext: "root" };
 
   const app = {
@@ -329,6 +332,23 @@ export function createMockPbEnv({
       fs.writeFileSync(zipPath, Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(1024, 0x5a)]));
       fs.writeFileSync(zipPath + ".attrs", JSON.stringify({ contentType: "application/zip" }));
     },
+    restoreBackup(ctx, name) {
+      if (!ctx || !ctx.__goContext) {
+        throw new Error("[PANIC RECOVER] cannot create context from nil parent");
+      }
+      const zipPath = path.join(tmpDir, "backups", name);
+      if (!fs.existsSync(zipPath)) {
+        throw new Error(`Backup not found: ${name}`);
+      }
+      const head = fs.readFileSync(zipPath).subarray(0, 4);
+      if (head[0] !== 0x50 || head[1] !== 0x4b || head[2] !== 0x03 || head[3] !== 0x04) {
+        throw new Error(`Invalid zip archive: ${name}`);
+      }
+      restoreCalls.push({ name, zipPath });
+      if (typeof restoreHandler === "function") {
+        restoreHandler(name, zipPath);
+      }
+    },
   };
 
   // STRICT PocketBase Goja `$os` surface — intentionally NO `stat()`, and enforces Go `perm` argument on writeFile/mkdirAll!
@@ -373,6 +393,25 @@ export function createMockPbEnv({
             const target = args[2];
             const st = fs.statSync(target);
             return Array.from(Buffer.from(`${st.size}\n`, "utf8"));
+          }
+          if (bin === "head" && args[0] === "-c") {
+            const count = Number(args[1] || 0);
+            const target = args[2];
+            const buf = fs.readFileSync(target).subarray(0, count);
+            return Array.from(buf);
+          }
+          if (bin === "unzip" && args[0] === "-l") {
+            const target = args[1];
+            if (typeof unzipHandler === "function") {
+              const out = unzipHandler(target, args);
+              return Array.from(Buffer.from(String(out ?? ""), "utf8"));
+            }
+            return Array.from(
+              Buffer.from(
+                "Archive:  " + target + "\n  Length      Date    Time    Name\n  24576  2026-12-24 01:00   data.db\n",
+                "utf8"
+              )
+            );
           }
           if (bin === "sha256sum" || (bin === "shasum" && args[0] === "-a")) {
             const target = bin === "sha256sum" ? args[0] : args[2];
@@ -525,6 +564,7 @@ export function createMockPbEnv({
     tables,
     cmdCalls,
     startedCmds,
+    restoreCalls,
     tmpDir,
     makeEvent,
     cleanup,

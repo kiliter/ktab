@@ -220,7 +220,25 @@ routerAdd(
   $apis.requireAuth()
 );
 
-// 6. SQLite -> WebDAV 备份与下载（仅系统管理员可访问） + 定时自动备份 Cron
+// 6. SQLite -> WebDAV 备份、恢复与下载（仅系统管理员可访问） + 排除 pb_data/ota 目录保护
+if (typeof onBackupCreate === "function") {
+  onBackupCreate((e) => {
+    if (e && Array.isArray(e.exclude) && e.exclude.indexOf("ota") < 0) {
+      e.exclude.push("ota");
+    }
+    return e.next();
+  });
+}
+
+if (typeof onBackupRestore === "function") {
+  onBackupRestore((e) => {
+    if (e && Array.isArray(e.exclude) && e.exclude.indexOf("ota") < 0) {
+      e.exclude.push("ota");
+    }
+    return e.next();
+  });
+}
+
 routerAdd(
   "GET",
   "/api/ktab/admin/webdav/config",
@@ -263,6 +281,34 @@ routerAdd(
     return handleRunWebdavBackup(e, { app: $app, os: $os, RecordCtor: Record, lib });
   },
   $apis.requireAuth()
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/webdav/backups",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleListWebdavBackups } = require(__hooks + "/ktab_webdav.js");
+    return handleListWebdavBackups(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth(),
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
+);
+
+routerAdd(
+  "POST",
+  "/api/ktab/admin/webdav/restore",
+  (e) => {
+    const lib = require(__hooks + "/ktab_lib.js");
+    const { handleRestoreWebdavBackup } = require(__hooks + "/ktab_webdav.js");
+    return handleRestoreWebdavBackup(e, { app: $app, os: $os, RecordCtor: Record, lib });
+  },
+  $apis.requireAuth(),
+  ...(typeof $apis !== "undefined" && typeof $apis.bodyLimit === "function"
+    ? [$apis.bodyLimit(65536)]
+    : [])
 );
 
 routerAdd(

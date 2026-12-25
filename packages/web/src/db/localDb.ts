@@ -13,6 +13,49 @@ import type {
 const DB_NAME = 'ktab_local_v1';
 const DB_VERSION = 1;
 const FAST_SNAPSHOT_KEY = 'ktab_fast_snapshot_v1';
+const RESTORED_BACKUP_NOTICE_KEY = 'ktab_restored_backup_file_v1';
+export const SYNC_BROADCAST_CHANNEL_NAME = 'ktab-sync';
+
+let persistenceFrozen = false;
+
+/**
+ * 冻结当前页面生命周期内的所有本地快照与 IndexedDB/Outbox 写入，
+ * 防止服务端数据库回滚重载瞬间 pagehide 或 500ms 防抖将内存中旧数据反向写回本地库。
+ */
+export function freezeLocalPersistence(): void {
+  persistenceFrozen = true;
+}
+
+export function markRestoredBackupNotice(fileName: string): void {
+  if (typeof sessionStorage === 'undefined' || !fileName) return;
+  try {
+    sessionStorage.setItem(RESTORED_BACKUP_NOTICE_KEY, fileName);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function consumeRestoredBackupNotice(): string | null {
+  if (typeof sessionStorage === 'undefined') return null;
+  try {
+    const val = sessionStorage.getItem(RESTORED_BACKUP_NOTICE_KEY);
+    if (val) sessionStorage.removeItem(RESTORED_BACKUP_NOTICE_KEY);
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+export function broadcastDatabaseRestoredReload(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    const ch = new BroadcastChannel(SYNC_BROADCAST_CHANNEL_NAME);
+    ch.postMessage({ type: 'DB_RESTORED_RELOAD' });
+    ch.close();
+  } catch {
+    // ignore
+  }
+}
 
 const STORES = {
   groups: 'groups',
@@ -168,6 +211,7 @@ export function readFastSnapshot(): Partial<LocalWorkspaceSnapshot> | null {
 }
 
 export function writeFastSnapshot(snapshot: LocalWorkspaceSnapshot): void {
+  if (persistenceFrozen) return;
   try {
     const trimmed = trimForFastSnapshot(snapshot);
     localStorage.setItem(FAST_SNAPSHOT_KEY, JSON.stringify(trimmed));
@@ -192,6 +236,7 @@ export async function saveWorkspaceToDb(
   snapshot: LocalWorkspaceSnapshot,
   dirty?: DirtyStoreFlags
 ): Promise<void> {
+  if (persistenceFrozen) return;
   writeFastSnapshot(snapshot);
 
   const writeGroups = dirty ? Boolean(dirty.groups) : true;
@@ -334,6 +379,7 @@ export async function getMeta<T>(key: string): Promise<T | null> {
 }
 
 export async function setMeta(key: string, value: unknown): Promise<void> {
+  if (persistenceFrozen) return;
   try {
     const db = await openDb();
     const tx = db.transaction(STORES.meta, 'readwrite');
@@ -353,6 +399,7 @@ export async function enqueueOutbox<C extends OutboxCollection>(
     id: `${item.collection}:${item.recordId}`,
     retries: 0,
   };
+  if (persistenceFrozen) return full;
   try {
     const db = await openDb();
     const tx = db.transaction(STORES.outbox, 'readwrite');
@@ -389,6 +436,16 @@ export async function removeOutboxItems(ids: string[]): Promise<void> {
 }
 
 export async function clearAllLocalData(): Promise<void> {
+  await clearWorkspaceCacheKeepSession(null);
+}
+
+/**
+ * 清空本地工作台缓存、壁纸、设置、同步游标与 Outbox（可选仅保留当前登录会话），
+ * 用于重置本地数据或服务端 SQLite 备份恢复后强制以服务端数据库为准，防止旧本地缓存或 Outbox 反向覆盖。
+ */
+export async function clearWorkspaceCacheKeepSession(
+  session: UserSession | null
+): Promise<void> {
   try {
     localStorage.removeItem(FAST_SNAPSHOT_KEY);
     const db = await openDb();
@@ -403,6 +460,13 @@ export async function clearAllLocalData(): Promise<void> {
     const tx = db.transaction(allStoreNames, 'readwrite');
     for (const name of allStoreNames) {
       tx.objectStore(name).clear();
+    }
+    if (session) {
+      tx.objectStore(STORES.settings).put({
+        key: 'userSession',
+        value: session,
+        updatedAtMs: 0,
+      } satisfies SettingsDoc);
     }
     await txDone(tx);
   } catch {

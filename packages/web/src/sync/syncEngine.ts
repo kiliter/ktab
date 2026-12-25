@@ -23,7 +23,9 @@ import {
 import { createAuthedPbClient, getPbErrorStatus } from '../api/ktabHttpClient';
 import { INITIAL_WALLPAPER_GALLERY } from '../data/seedData';
 import {
+  SYNC_BROADCAST_CHANNEL_NAME,
   enqueueOutbox,
+  freezeLocalPersistence,
   getMeta,
   getOutboxItems,
   removeOutboxItems,
@@ -42,7 +44,6 @@ import type {
   WallpaperGalleryItem,
 } from '../types';
 
-const BROADCAST_CHANNEL_NAME = 'ktab-sync';
 const LAST_SYNC_META_KEY = 'lastSyncAtMs';
 const USER_SETTINGS_ID_META_KEY = 'userSettingsRecordId';
 
@@ -210,7 +211,7 @@ export class KtabSyncEngine {
   private initBroadcastChannel(): void {
     if (typeof BroadcastChannel === 'undefined') return;
     try {
-      this.channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+      this.channel = new BroadcastChannel(SYNC_BROADCAST_CHANNEL_NAME);
       this.channel.onmessage = (event: MessageEvent) => {
         const msg = event.data as {
           senderId?: string;
@@ -218,6 +219,11 @@ export class KtabSyncEngine {
           state?: RemoteMergedState;
         } | null;
         if (!msg || msg.senderId === this.instanceId) return;
+        if (msg.type === 'DB_RESTORED_RELOAD') {
+          freezeLocalPersistence();
+          window.location.reload();
+          return;
+        }
         if (msg.type === 'STATE_PATCH' && msg.state) {
           this.callbacks.onRemoteStateMerged(msg.state, 'broadcast');
         }

@@ -21,6 +21,7 @@ export interface AuthResult {
 export interface SystemStatusResult {
   initialized: boolean;
   allowSelfRegister: boolean;
+  instanceId?: string;
   reachable: boolean;
 }
 
@@ -36,6 +37,7 @@ export async function fetchSystemStatus(serverUrl: string): Promise<SystemStatus
     const { ok, data } = await ktabFetchJson<{
       initialized?: boolean;
       allowSelfRegister?: boolean;
+      instanceId?: string;
     }>(base, '/api/ktab/system/status', {
       method: 'GET',
       cache: 'no-store',
@@ -46,6 +48,8 @@ export async function fetchSystemStatus(serverUrl: string): Promise<SystemStatus
     return {
       initialized: Boolean(data.initialized),
       allowSelfRegister: Boolean(data.allowSelfRegister),
+      instanceId:
+        typeof data.instanceId === 'string' && data.instanceId ? data.instanceId : undefined,
       reachable: true,
     };
   } catch {

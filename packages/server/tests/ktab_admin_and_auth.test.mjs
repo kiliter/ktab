@@ -14,7 +14,9 @@ test("System first-boot setup initializes admin once and permanently locks setup
     // Uninitialized
     const s1 = env.makeEvent();
     adminHooks.handleSystemStatus(s1.e, { app: env.app });
-    assert.deepEqual(s1.res.body, { initialized: false, allowSelfRegister: false });
+    assert.equal(s1.res.body.initialized, false);
+    assert.equal(s1.res.body.allowSelfRegister, false);
+    assert.match(s1.res.body.instanceId, /^inst-\d+-\d+$/);
 
     // First-boot setup creates admin + default group
     const setup1 = env.makeEvent({
@@ -26,10 +28,14 @@ test("System first-boot setup initializes admin once and permanently locks setup
     assert.equal(setup1.res.body.record.role, "admin");
     assert.equal(env.tables.get("groups").length, 1);
 
-    // Status now initialized
+    // Status now initialized (and keeps stable in-memory instanceId within same process)
     const s2 = env.makeEvent();
     adminHooks.handleSystemStatus(s2.e, { app: env.app });
-    assert.deepEqual(s2.res.body, { initialized: true, allowSelfRegister: false });
+    assert.deepEqual(s2.res.body, {
+      initialized: true,
+      allowSelfRegister: false,
+      instanceId: s1.res.body.instanceId,
+    });
 
     // Second setup attempt permanently blocked (403)
     const setup2 = env.makeEvent({

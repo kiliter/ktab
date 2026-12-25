@@ -57,10 +57,15 @@ function createAndSeedUserRecord(app, RecordCtor, params) {
  * GET /api/ktab/system/status（公开）
  */
 function handleSystemStatus(e, ctx) {
+  const lib = resolveLib(ctx);
   const totalUsers = ctx.app.countRecords("users");
   return e.json(200, {
     initialized: totalUsers > 0,
     allowSelfRegister: false,
+    instanceId:
+      lib && typeof lib.resolveProcessInstanceId === "function"
+        ? lib.resolveProcessInstanceId(ctx.app)
+        : "",
   });
 }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   CloudUpload,
@@ -19,9 +19,11 @@ import {
   testWebdavConnection,
   triggerWebdavBackup,
   type WebdavBackupConfig,
+  type WebdavDraftCredentials,
 } from '../../auth/webdavClient';
 import type { UserSession } from '../../types';
 import type { ConfirmDialogState } from '../ConfirmDialog';
+import { WebdavRemoteRestoreSection } from './WebdavRemoteRestoreSection';
 
 interface Props {
   userSession: UserSession | null;
@@ -68,6 +70,8 @@ export const BackupTab: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [downloadingDb, setDownloadingDb] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [remoteRefreshSeq, setRemoteRefreshSeq] = useState(0);
   const [wdFeedback, setWdFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -87,7 +91,7 @@ export const BackupTab: React.FC<Props> = ({
         setWdEnabled(cfg.enabled);
         setWdUrl(cfg.url);
         setWdUsername(cfg.username);
-        setWdRemoteDir(cfg.remoteDir || 'ktab-backups');
+        setWdRemoteDir(cfg.remoteDir ?? '');
         setWdInterval(cfg.autoIntervalHours);
         setWdKeepLocal(cfg.keepLocalCount || 5);
       })
@@ -107,9 +111,19 @@ export const BackupTab: React.FC<Props> = ({
     };
   }, [isAdmin, userSession?.serverUrl, userSession?.token]);
 
+  const draftCredentials = useMemo<WebdavDraftCredentials>(
+    () => ({
+      url: wdUrl.trim() || undefined,
+      username: wdUsername.trim(),
+      password: wdPassword || undefined,
+      remoteDir: wdRemoteDir.trim(),
+    }),
+    [wdPassword, wdRemoteDir, wdUrl, wdUsername]
+  );
+
   const handleSaveWebdav = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin || !userSession?.token || saving) return;
+    if (!isAdmin || !userSession?.token || saving || restoring) return;
     setSaving(true);
     setWdFeedback(null);
     try {
@@ -125,6 +139,9 @@ export const BackupTab: React.FC<Props> = ({
       setWdConfig(res.config);
       setWdPassword('');
       setWdFeedback({ ok: true, text: res.message });
+      if (res.config.url) {
+        setRemoteRefreshSeq((n) => n + 1);
+      }
     } catch (err) {
       setWdFeedback({
         ok: false,
@@ -136,7 +153,7 @@ export const BackupTab: React.FC<Props> = ({
   };
 
   const handleTestWebdav = async () => {
-    if (!isAdmin || !userSession?.token || testing) return;
+    if (!isAdmin || !userSession?.token || testing || restoring) return;
     setTesting(true);
     setWdFeedback(null);
     try {
@@ -157,11 +174,10 @@ export const BackupTab: React.FC<Props> = ({
   };
 
   const handleRunWebdavBackup = async () => {
-    if (!isAdmin || !userSession?.token || backingUp) return;
+    if (!isAdmin || !userSession?.token || backingUp || restoring) return;
     setBackingUp(true);
     setWdFeedback(null);
     try {
-      // Save latest draft first if URL is filled so user doesn't have to click Save separately
       if (wdUrl.trim()) {
         const saved = await saveWebdavConfig(userSession.serverUrl, userSession.token, {
           enabled: wdEnabled,
@@ -179,10 +195,14 @@ export const BackupTab: React.FC<Props> = ({
       if (res.config) setWdConfig(res.config);
       setWdFeedback({
         ok: res.ok,
-        text: res.ok && res.fileName
-          ? `${res.message} · ${res.fileName} (${formatBytes(res.sizeBytes || 0)})`
-          : res.message,
+        text:
+          res.ok && res.fileName
+            ? `${res.message} · ${res.fileName} (${formatBytes(res.sizeBytes || 0)})`
+            : res.message,
       });
+      if (res.ok) {
+        setRemoteRefreshSeq((n) => n + 1);
+      }
     } catch (err) {
       setWdFeedback({
         ok: false,
@@ -194,7 +214,7 @@ export const BackupTab: React.FC<Props> = ({
   };
 
   const handleDownloadSqlite = async () => {
-    if (!isAdmin || !userSession?.token || downloadingDb) return;
+    if (!isAdmin || !userSession?.token || downloadingDb || restoring) return;
     setDownloadingDb(true);
     setWdFeedback(null);
     try {
@@ -225,7 +245,7 @@ export const BackupTab: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
-      {/* 1. SQLite -> WebDAV Cloud Backup (System Admin) */}
+      {/* 1. SQLite -> WebDAV Cloud Backup & Restore (System Admin) */}
       <div className="p-4 rounded-2xl bg-[#FCFBF7] border border-[#DDD0B6] space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -242,7 +262,7 @@ export const BackupTab: React.FC<Props> = ({
           {isAdmin ? (
             <button
               type="button"
-              disabled={downloadingDb}
+              disabled={downloadingDb || restoring}
               onClick={() => void handleDownloadSqlite()}
               className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#FAF6EC] border border-[#D8C7A6] text-[11px] font-semibold text-[#7A5B22] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
@@ -261,7 +281,7 @@ export const BackupTab: React.FC<Props> = ({
           )}
         </div>
 
-        {isAdmin ? (
+        {isAdmin && userSession ? (
           wdLoading ? (
             <div className="py-4 text-xs text-[#8C7A5E] flex items-center gap-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -284,7 +304,7 @@ export const BackupTab: React.FC<Props> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[#5C4E3A] mb-1">
-                    远程目录（自动创建）
+                    远程目录（留空则直接使用上方地址根目录）
                   </label>
                   <input
                     value={wdRemoteDir}
@@ -368,26 +388,34 @@ export const BackupTab: React.FC<Props> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  disabled={testing || !wdUrl.trim()}
+                  disabled={testing || restoring || !wdUrl.trim()}
                   onClick={() => void handleTestWebdav()}
                   className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF6EC] border border-[#D8C7A6] text-xs font-semibold text-[#5C4E3A] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
-                  {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5 text-[#8E7347]" />}
+                  {testing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5 text-[#8E7347]" />
+                  )}
                   测试连接
                 </button>
 
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || restoring}
                   className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF6EC] border border-[#D8C7A6] text-xs font-semibold text-[#221F1C] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
-                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5 text-[#8E7347]" />}
+                  {saving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5 text-[#8E7347]" />
+                  )}
                   保存配置
                 </button>
 
                 <button
                   type="button"
-                  disabled={backingUp || !wdUrl.trim()}
+                  disabled={backingUp || restoring || !wdUrl.trim()}
                   onClick={() => void handleRunWebdavBackup()}
                   className="ml-auto px-3.5 py-1.5 rounded-xl codex-fast-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
@@ -417,57 +445,69 @@ export const BackupTab: React.FC<Props> = ({
                 </div>
               )}
 
+              <WebdavRemoteRestoreSection
+                userSession={userSession}
+                savedUrl={wdConfig?.url || ''}
+                draft={draftCredentials}
+                refreshSeq={remoteRefreshSeq}
+                busy={backingUp || saving || testing}
+                formatBytes={formatBytes}
+                onRestoringChange={setRestoring}
+                onFeedback={setWdFeedback}
+                onRequestConfirm={onRequestConfirm}
+              />
+
               {wdConfig &&
                 Array.isArray(wdConfig.history) &&
                 wdConfig.history.some(
                   (item) => item && typeof item === 'object' && Boolean(item.fileName)
                 ) && (
-                <div className="pt-2 border-t border-[#E5DAC4] space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#786852]">
-                    最近 WebDAV SQLite 备份记录
+                  <div className="pt-2 border-t border-[#E5DAC4] space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[#786852]">
+                      最近 WebDAV SQLite 备份记录
+                    </div>
+                    <div className="space-y-1 max-h-32 overflow-y-auto ktab-scroll pr-0.5">
+                      {wdConfig.history
+                        .filter(
+                          (item) => item && typeof item === 'object' && Boolean(item.fileName)
+                        )
+                        .slice(0, 6)
+                        .map((item, idx) => (
+                          <div
+                            key={`${item.fileName}-${idx}`}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-[#ECE2CE] text-[11px]"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  item.ok ? 'bg-emerald-500' : 'bg-rose-500'
+                                }`}
+                              />
+                              <span className="font-mono-tech text-[#221F1C] truncate">
+                                {item.fileName}
+                              </span>
+                              <span className="font-mono-tech text-[10px] text-[#8C7A5E] shrink-0">
+                                {formatBytes(item.sizeBytes)}
+                              </span>
+                            </div>
+                            <span className="font-mono-tech text-[10px] text-[#8C7A5E] shrink-0">
+                              {new Date(item.at).toLocaleString('zh-CN', {
+                                month: '2-digit',
+                                day: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
                   </div>
-                  <div className="space-y-1 max-h-32 overflow-y-auto ktab-scroll pr-0.5">
-                    {wdConfig.history
-                      .filter(
-                        (item) => item && typeof item === 'object' && Boolean(item.fileName)
-                      )
-                      .slice(0, 6)
-                      .map((item, idx) => (
-                      <div
-                        key={`${item.fileName}-${idx}`}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-[#ECE2CE] text-[11px]"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              item.ok ? 'bg-emerald-500' : 'bg-rose-500'
-                            }`}
-                          />
-                          <span className="font-mono-tech text-[#221F1C] truncate">
-                            {item.fileName}
-                          </span>
-                          <span className="font-mono-tech text-[10px] text-[#8C7A5E] shrink-0">
-                            {formatBytes(item.sizeBytes)}
-                          </span>
-                        </div>
-                        <span className="font-mono-tech text-[10px] text-[#8C7A5E] shrink-0">
-                          {new Date(item.at).toLocaleString('zh-CN', {
-                            month: '2-digit',
-                            day: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                )}
             </form>
           )
         ) : (
           <p className="text-xs text-[#786852] leading-relaxed">
-            服务端全量 SQLite 数据库（含所有用户的 Link、分组、文件夹与图标资源）支持由系统管理员配置 WebDAV 定时快照备份或本地下载。
+            服务端全量 SQLite 数据库（含所有用户的 Link、分组、文件夹与图标资源）支持由系统管理员配置 WebDAV 定时快照备份、远端恢复或本地下载。
           </p>
         )}
       </div>

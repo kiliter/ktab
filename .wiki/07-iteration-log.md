@@ -11,6 +11,25 @@
 
 ---
 
+## v1.3.2 — 数据与备份新增从 WebDAV 指定快照一键恢复及全链路恢复安全加固（2026-12-25）
+
+- **迭代目标**：在「设置 → 数据与备份」中补齐从 WebDAV 远程目录浏览历史备份并选择任意快照一键恢复服务端全站 SQLite 数据库的能力，并完成 `pb_data/ota` 目录保护、进程内存代际 `instanceId` 轮换校验、前端 `pagehide` 防反写熔断及多标签页同步重载加固。
+- **核心变更**：
+  - `[server/webdav & hooks]` [`ktab_webdav.js`](../packages/server/pb_hooks/ktab_webdav.js)、[`ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js)、[`ktab_admin.js`](../packages/server/pb_hooks/ktab_admin.js) & [`main.pb.js`](../packages/server/pb_hooks/main.pb.js)：
+    - 在 `main.pb.js` 注册 `onBackupCreate` / `onBackupRestore` 将 `"ota"` 加入 `e.exclude`，保护在线热更目录免受备份冗余打包与恢复抹除；在 `/api/ktab/system/status` 暴露内存级 `instanceId` 精确识别 `execve` 进程轮换；
+    - 新增 `POST /api/ktab/admin/webdav/backups`（`PROPFIND Depth: 1` 多命名空间 XML 与 `<propstat>` 2xx 校验、400/415 无体回退、中文路径解码、按修改时间倒序返回，保留空 `remoteDir: ""` 根目录配置）；
+    - 新增 `POST /api/ktab/admin/webdav/restore`（防路径遍历、互斥锁防并发、同分区临时下载 + `head -c 4` 魔数与 `unzip -l` 顶层 `data.db` 校验、自动留存并按 `keep_local_count` 轮转清理 `ktab-pre-restore-*.zip` 安全快照、调用 `$app.restoreBackup` 原地恢复重启）。
+  - `[web/backup & sync]` [`webdavClient.ts`](../packages/web/src/auth/webdavClient.ts)、[`sessionClient.ts`](../packages/web/src/auth/sessionClient.ts)、[`localDb.ts`](../packages/web/src/db/localDb.ts)、[`syncEngine.ts`](../packages/web/src/sync/syncEngine.ts)、[`App.tsx`](../packages/web/src/App.tsx)、[`BackupTab.tsx`](../packages/web/src/components/settings/BackupTab.tsx) & [`WebdavRemoteRestoreSection.tsx`](../packages/web/src/components/settings/WebdavRemoteRestoreSection.tsx)：
+    - 抽离 `WebdavRemoteRestoreSection` 独立恢复状态机组件，采用 `tone: 'danger'` 全站多用户覆盖高危二次确认框并标识非官方命名的「外部 ZIP」；
+    - 严格比对服务端 `nextInstanceId !== baselineInstanceId` 确认真实进程重启后，通过 `freezeLocalPersistence()` 冻结 `pagehide`/防抖写入、清空本地 IndexedDB 业务表与 Outbox（保留会话）、经 `BroadcastChannel` 广播 `DB_RESTORED_RELOAD` 同步重载所有同源标签页，并在旧库凭据变更时给出重新登录引导。
+  - `[test/release]` [`pbHarness.mjs`](../packages/server/tests/pbHarness.mjs)、[`ktab_webdav.test.mjs`](../packages/server/tests/ktab_webdav.test.mjs)、[`webdav-client.test.ts`](../packages/web/tests/webdav-client.test.ts)、[`package.json`](../package.json)、[`Dockerfile`](../Dockerfile) & [`manifest.json`](../packages/extension/public/manifest.json)：补齐 `ota` 排除、顶层 `data.db` 校验、空 `remoteDir`、快照轮转与 `instanceId` 探测单测，全链路版本号升级至 `1.3.2`。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **103/103** 通过：`shared` 44 + `server` 34 + `web` 25）、`pnpm run build`（`shared` / `extension` / `web` 全包 0 错误 0 警告）、`pack-ota-release.mjs` SHA-256 归档预检与 `@ktab/cf-worker` `tsc --noEmit` 全部通过；
+  - 浏览器/接口验证：Goja 沙箱实测 `PROPFIND 207` 多命名空间列表解析、嵌套 `pb_data/data.db` 拦截、`onBackupRestore` `ota` 排除与恢复快照轮转；本地 `http://localhost:5178/` 页面与设置「数据与备份」构建产物加载 0 控制台错误。
+- **关联文档更新**：[`03-server-auth-and-deploy.md`](./03-server-auth-and-deploy.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-46`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.3.1 — 《丝之歌》实机级哥特镂空骨雕文件夹重绘、多环境大黄蜂巴洛克顶冠与圣甲虫底托、零延迟四级渐进景深虚化及日历无抖动 3D 倾斜（2026-12-25）
 
 - **迭代目标**：按《空洞骑士：丝之歌》实机原画 1:1 重塑平铺文件夹的变粗细镂空骨雕与亮/暗双色系立体香槟骨瓷材质；为多环境弹出框（`EnvHudPopover`）精雕大黄蜂面具巴洛克卷草顶冠与圣甲虫羽叶底托、配备零延迟无痕四级渐进景深虚化并根治边缘悬停抽搐抖动；同时为左上角日历（`CalendarWidget`）接入同款零抖动 120fps `rAF` 3D 倾斜与对角扫光。

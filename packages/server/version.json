@@ -1,8 +1,8 @@
 {
-  "version": "1.3.1",
-  "tag": "v1.3.1",
+  "version": "1.3.2",
+  "tag": "v1.3.2",
   "channel": "stable",
-  "commit": "ba6f65c8",
-  "entryScript": "/assets/index-BrMFJFTA.js",
-  "builtAt": "2026-12-25T09:15:38.757Z"
+  "commit": "f61913f7",
+  "entryScript": "/assets/index-l-UvxOcL.js",
+  "builtAt": "2026-12-25T10:04:38.505Z"
 }

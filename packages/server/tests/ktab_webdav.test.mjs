@@ -87,14 +87,14 @@ test("POST config saves credentials safely and preserves existing password when 
     assert.equal(r1.body.config.hasPassword, true);
     assert.equal(r1.body.config.keepLocalCount, 3);
 
-    // 2. Save again omitting password -> existing password must be retained
+    // 2. Save again omitting password -> existing password must be retained, and empty remoteDir "" must not be overwritten with fallback
     const { e: e2, res: r2 } = env.makeEvent({
       auth: admin,
       body: {
         enabled: true,
         url: "https://pan.kiliter.cn:9527/dav/备份",
         username: "kiliter@qq.com",
-        remoteDir: "ktab",
+        remoteDir: "",
         autoIntervalHours: 12,
         keepLocalCount: 3,
       },
@@ -103,6 +103,7 @@ test("POST config saves credentials safely and preserves existing password when 
     assert.equal(r2.status, 200);
     assert.equal(r2.body.config.hasPassword, true);
     assert.equal(r2.body.config.autoIntervalHours, 12);
+    assert.equal(r2.body.config.remoteDir, "");
   } finally {
     env.cleanup();
   }
@@ -326,6 +327,257 @@ test("WebDAV backup mutex lock via $app.store() prevents concurrent manual/downl
     webdav.handleRunWebdavBackup(e2, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
     assert.equal(r2.status, 200);
     assert.equal(totalUploads, 2);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("POST webdav/backups parses PROPFIND 207 XML across namespaces, skips directories/non-zips, sorts newest first, and handles 404 empty dir", () => {
+  const propfindXml = `<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/%E5%A4%87%E4%BB%BD/ktab/</D:href>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/%E5%A4%87%E4%BB%BD/ktab/ktab-sqlite-20261220-080000.zip</D:href>
+    <D:propstat><D:prop>
+      <D:getcontentlength>102400</D:getcontentlength>
+      <D:getlastmodified>Sun, 20 Dec 2026 08:00:00 GMT</D:getlastmodified>
+      <D:resourcetype/>
+    </D:prop></D:propstat>
+  </D:response>
+  <response xmlns="DAV:">
+    <href>/dav/%E5%A4%87%E4%BB%BD/ktab/ktab-sqlite-20261224-123000.zip</href>
+    <propstat>
+      <prop>
+        <getcontentlength>204800</getcontentlength>
+        <getlastmodified>Thu, 24 Dec 2026 12:30:00 GMT</getlastmodified>
+        <resourcetype/>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+    <propstat>
+      <prop><getcontentlength>999999</getcontentlength></prop>
+      <status>HTTP/1.1 404 Not Found</status>
+    </propstat>
+  </response>
+  <d:response xmlns:d="DAV:">
+    <d:href>/dav/%E5%A4%87%E4%BB%BD/ktab/readme.txt</d:href>
+    <d:propstat><d:prop><d:getcontentlength>12</d:getcontentlength></d:prop></d:propstat>
+  </d:response>
+</D:multistatus>`;
+
+  let mode = "207";
+  const env = createMockPbEnv({
+    curlHandler: (args) => {
+      const outIdx = args.indexOf("-o");
+      if (mode === "207" && outIdx >= 0 && args[outIdx + 1]) {
+        fs.writeFileSync(args[outIdx + 1], propfindXml, "utf8");
+        return "207";
+      }
+      return mode;
+    },
+  });
+  try {
+    const admin = makeAdmin(env.app);
+    const member = makeMember(env.app);
+
+    // Non-admin must be rejected with 403
+    const { e: eMember, res: rMember } = env.makeEvent({ auth: member, body: {} });
+    webdav.handleListWebdavBackups(eMember, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(rMember.status, 403);
+
+    const { e: eCfg } = env.makeEvent({
+      auth: admin,
+      body: {
+        enabled: true,
+        url: "https://pan.kiliter.cn:9527/dav/备份",
+        username: "u",
+        password: "p",
+        remoteDir: "ktab",
+        autoIntervalHours: 24,
+        keepLocalCount: 5,
+      },
+    });
+    webdav.handleSaveWebdavConfig(eCfg, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+
+    // Normal 207 response
+    const { e, res } = env.makeEvent({ auth: admin, body: {} });
+    webdav.handleListWebdavBackups(e, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.backups.length, 2);
+    assert.equal(res.body.backups[0].fileName, "ktab-sqlite-20261224-123000.zip");
+    assert.equal(res.body.backups[0].sizeBytes, 204800);
+    assert.equal(res.body.backups[0].isKtabBackup, true);
+    assert.equal(res.body.backups[1].fileName, "ktab-sqlite-20261220-080000.zip");
+
+    // Remote dir not created yet (404) -> ok: true with empty list
+    mode = "404";
+    const { e: e404, res: r404 } = env.makeEvent({ auth: admin, body: {} });
+    webdav.handleListWebdavBackups(e404, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(r404.status, 200);
+    assert.equal(r404.body.ok, true);
+    assert.deepEqual(r404.body.backups, []);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("main.pb.js registers onBackupCreate and onBackupRestore hooks excluding pb_data/ota from backup & restore", () => {
+  let createHook = null;
+  let restoreHook = null;
+  loadGojaHook("main.pb.js", {
+    routerUse() {},
+    cronAdd() {},
+    routerAdd() {},
+    onBackupCreate(fn) {
+      createHook = fn;
+    },
+    onBackupRestore(fn) {
+      restoreHook = fn;
+    },
+    $apis: {
+      requireAuth: () => ({ kind: "requireAuth" }),
+      bodyLimit: (bytes) => ({ kind: "bodyLimit", bytes }),
+    },
+  });
+
+  assert.equal(typeof createHook, "function");
+  assert.equal(typeof restoreHook, "function");
+
+  const createEvt = { exclude: ["backups"], nextCalled: false, next() { this.nextCalled = true; } };
+  createHook(createEvt);
+  assert.equal(createEvt.nextCalled, true);
+  assert.equal(createEvt.exclude.includes("ota"), true);
+
+  const restoreEvt = { exclude: ["backups"], nextCalled: false, next() { this.nextCalled = true; } };
+  restoreHook(restoreEvt);
+  assert.equal(restoreEvt.nextCalled, true);
+  assert.equal(restoreEvt.exclude.includes("ota"), true);
+});
+
+test("POST webdav/restore downloads verified ZIP, creates pre-restore safety backup, calls app.restoreBackup, and blocks invalid/malicious files", () => {
+  let downloadPayload = Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(512, 0x33)]);
+  let downloadStatus = "200";
+  let unzipOutput = "Archive: x.zip\n  24576  2026-12-24 01:00   data.db\n";
+  const downloadUrls = [];
+
+  const env = createMockPbEnv({
+    curlHandler: (args) => {
+      const outIdx = args.indexOf("-o");
+      const url = args[args.length - 1];
+      downloadUrls.push(url);
+      if (outIdx >= 0 && args[outIdx + 1]) {
+        fs.writeFileSync(args[outIdx + 1], downloadPayload);
+      }
+      return downloadStatus;
+    },
+    unzipHandler: () => unzipOutput,
+  });
+
+  try {
+    const admin = makeAdmin(env.app);
+    const { e: eCfg } = env.makeEvent({
+      auth: admin,
+      body: {
+        enabled: true,
+        url: "https://pan.kiliter.cn:9527/dav/备份",
+        username: "u",
+        password: "p",
+        remoteDir: "ktab",
+        autoIntervalHours: 24,
+        keepLocalCount: 5,
+      },
+    });
+    webdav.handleSaveWebdavConfig(eCfg, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+
+    // 1. Path traversal / non-zip fileName must be rejected before network call
+    const { e: eBadName, res: rBadName } = env.makeEvent({
+      auth: admin,
+      body: { fileName: "../evil.zip" },
+    });
+    webdav.handleRestoreWebdavBackup(eBadName, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(rBadName.status, 400);
+    assert.equal(downloadUrls.length, 0);
+
+    // 2. Non-ZIP HTML error payload must be rejected by magic header check
+    downloadPayload = Buffer.from("<html><body>502 Bad Gateway</body></html>", "utf8");
+    const { e: eHtml, res: rHtml } = env.makeEvent({
+      auth: admin,
+      body: { fileName: "ktab-sqlite-20261224-123000.zip" },
+    });
+    webdav.handleRestoreWebdavBackup(eHtml, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(rHtml.status, 400);
+    assert.equal(env.restoreCalls.length, 0);
+
+    // 3. Valid ZIP magic but missing top-level data.db (including nested pb_data/data.db) must be rejected
+    downloadPayload = Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(512, 0x33)]);
+    unzipOutput = "Archive: x.zip\n  24576  2026-12-24 01:00   pb_data/data.db\n";
+    const { e: eNestedDb, res: rNestedDb } = env.makeEvent({
+      auth: admin,
+      body: { fileName: "nested-archive.zip" },
+    });
+    webdav.handleRestoreWebdavBackup(eNestedDb, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(rNestedDb.status, 400);
+    assert.match(rNestedDb.body.message, /data\.db/);
+    assert.equal(env.restoreCalls.length, 0);
+
+    // 4. Valid PocketBase SQLite backup ZIP succeeds, prunes old pre-restore zips, returns previousInstanceId & invokes app.restoreBackup
+    const backupsDir = path.join(env.tmpDir, "backups");
+    fs.mkdirSync(backupsDir, { recursive: true });
+    for (const oldPre of [
+      "ktab-pre-restore-20250101-010000.zip",
+      "ktab-pre-restore-20250102-010000.zip",
+    ]) {
+      fs.writeFileSync(path.join(backupsDir, oldPre), "oldpre");
+      fs.writeFileSync(path.join(backupsDir, oldPre + ".attrs"), "{}");
+    }
+
+    unzipOutput = "Archive: x.zip\n  24576  2026-12-24 01:00   data.db\n";
+    const { e: eCfg2 } = env.makeEvent({
+      auth: admin,
+      body: {
+        enabled: true,
+        url: "https://pan.kiliter.cn:9527/dav/备份",
+        username: "u",
+        password: "p",
+        remoteDir: "ktab",
+        autoIntervalHours: 24,
+        keepLocalCount: 2,
+      },
+    });
+    webdav.handleSaveWebdavConfig(eCfg2, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+
+    const { e: eOk, res: rOk } = env.makeEvent({
+      auth: admin,
+      body: { fileName: "ktab-sqlite-20261224-123000.zip" },
+    });
+    webdav.handleRestoreWebdavBackup(eOk, { app: env.app, os: env.os, RecordCtor: env.RecordCtor });
+    assert.equal(rOk.status, 200);
+    assert.equal(rOk.body.ok, true);
+    assert.equal(rOk.body.restarting, true);
+    assert.match(rOk.body.previousInstanceId, /^inst-\d+-\d+$/);
+    assert.equal(rOk.body.fileName, "ktab-sqlite-20261224-123000.zip");
+    assert.match(rOk.body.preRestoreBackup, /^ktab-pre-restore-\d{8}-\d{6}\.zip$/);
+    assert.equal(env.restoreCalls.length, 1);
+    assert.match(env.restoreCalls[0].name, /^ktab-webdav-restore-\d{8}-\d{6}\.zip$/);
+
+    // Oldest pre-restore backup must be pruned according to keepLocalCount=2
+    assert.equal(
+      fs.existsSync(path.join(backupsDir, "ktab-pre-restore-20250101-010000.zip")),
+      false
+    );
+    assert.equal(
+      fs.existsSync(path.join(backupsDir, rOk.body.preRestoreBackup)),
+      true
+    );
+    // Remote URL must be properly percent-encoded
+    assert.equal(
+      downloadUrls[downloadUrls.length - 1],
+      "https://pan.kiliter.cn:9527/dav/%E5%A4%87%E4%BB%BD/ktab/ktab-sqlite-20261224-123000.zip"
+    );
   } finally {
     env.cleanup();
   }

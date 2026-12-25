@@ -102,7 +102,7 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | --- | --- |
 | [`packages/server/pb_hooks/main.pb.js`](../packages/server/pb_hooks/main.pb.js) | 薄入口：全局响应头中间件 `routerUse` + `$apis.bodyLimit` 请求体限流守卫（公开认证/meta 路由 `64KB`、Agent apply `2MB`）+ 自定义路由注册 |
 | [`packages/server/pb_hooks/ktab_admin.js`](../packages/server/pb_hooks/ktab_admin.js) | 私有部署引导与管理员鉴权：`GET /api/ktab/system/status`、`POST /api/ktab/system/setup`（0 用户首启建管理员并自动初始化默认分组）及管理员专属 `GET/POST/DELETE /api/ktab/admin/users` |
-| [`packages/server/pb_hooks/ktab_webdav.js`](../packages/server/pb_hooks/ktab_webdav.js) | 管理员专属 SQLite → WebDAV 备份与下载：`GET/POST /api/ktab/admin/webdav/config`、`POST /api/ktab/admin/webdav/test`、`POST /api/ktab/admin/webdav/backup`、`POST /api/ktab/admin/sqlite/download` 与每小时定时检查任务 `ktab_webdav_auto_backup` |
+| [`packages/server/pb_hooks/ktab_webdav.js`](../packages/server/pb_hooks/ktab_webdav.js) | 管理员专属 SQLite → WebDAV 备份、远端列表与恢复管理：`GET/POST /api/ktab/admin/webdav/config`、`POST /api/ktab/admin/webdav/test`、`POST /api/ktab/admin/webdav/backup`、`POST /api/ktab/admin/webdav/backups`、`POST /api/ktab/admin/webdav/restore`、`POST /api/ktab/admin/sqlite/download` 与每小时定时检查任务 `ktab_webdav_auto_backup` |
 | [`packages/server/pb_hooks/ktab_update.js`](../packages/server/pb_hooks/ktab_update.js) | 管理员专属免 `docker.sock` 容器内在线 OTA 热更新与回滚：`GET /api/ktab/admin/update/status`、`POST /api/ktab/admin/update/{config,check,apply,rollback}` 与 6 小时定时检测 `ktab_update_auto_check` |
 | [`packages/server/pb_hooks/ktab_lib.js`](../packages/server/pb_hooks/ktab_lib.js) | 纯 JS 高性能工具库：O(1) 查表法 UTF-8/Base64/Base64URL/Base32、纯 JS SHA-256 与 `BigInt` COSE 公钥验签（支持 ES256 / ECDSA P-256 `alg: -7` 与 RS256 `alg: -257`）、RFC 6238 HMAC-SHA1 TOTP、RFC 4291 `2000::/3` IPv6 + Tailscale IPv4 严格 SSRF 校验、`</head>` 提前截断 HTML Title/Favicon 提取、精确首个 CBOR 值边界切取与剩余字节上限防 DoS 解析、20+ AAGUID 映射表及有界 Store 原语 |
 | [`packages/server/pb_hooks/ktab_meta.js`](../packages/server/pb_hooks/ktab_meta.js) | `POST /api/ktab/fetch-meta`：`curl --proto "=http,https" --globoff --max-filesize` 逐跳手动重定向 SSRF 校验 + 容器 `getent ahosts` / `--resolve` 防 DNS Rebinding、`1024B` SVG 头部嗅探、高清图标转 Data URI 与 CF Worker 兜底 |
@@ -146,13 +146,13 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 
 | 接口 | 鉴权 | 核心行为与契约 |
 | --- | --- | --- |
-| `GET /api/ktab/system/status` | 公开 | 检查 `users` 表记录数，返回 `{ initialized: boolean, allowSelfRegister: false }`；前端启动时优先探测，未初始化自动重定向至首启管理员向导。 |
+| `GET /api/ktab/system/status` | 公开 | 检查 `users` 表记录数，返回 `{ initialized: boolean, allowSelfRegister: false, instanceId: string }`（`instanceId` 为内存级进程代际标识）；前端启动时优先探测，未初始化自动重定向至首启管理员向导。 |
 | `POST /api/ktab/system/setup` | 仅限 0 用户 | 仅在 `users` 为空时放行，创建 `role = "admin"` 管理员与默认分组「常用工作台」并签发 JWT；一旦存在任意用户，永久返回 HTTP 403。 |
 | `GET /api/ktab/admin/users` | 管理员（`role === "admin"`） | 按创建时间倒序返回全部系统账号列表（仅返回 `id`/`email`/`name`/`role`/`totp_enabled`/`created`）。 |
 | `POST /api/ktab/admin/users` | 管理员（`role === "admin"`） | 管理员创建新成员或管理员账号并初始化其默认分组；非管理员调用返回 HTTP 403。 |
 | `DELETE /api/ktab/admin/users/{id}` | 管理员（`role === "admin"`） | 管理员删除指定账号（禁止删除自身，防止锁死系统）。 |
 
-### 4.4 SQLite → WebDAV 备份与定时自动备份（仅系统管理员）
+### 4.4 SQLite → WebDAV 备份、远端恢复与定时自动备份（仅系统管理员）
 
 增量迁移：[`packages/server/pb_migrations/1700000002_webdav_backup.js`](../packages/server/pb_migrations/1700000002_webdav_backup.js) 创建 `system_webdav`（全部规则为 `null`，仅由 `ktab_webdav.js` 在校验 `role === "admin"` 后读写）。
 
@@ -162,6 +162,8 @@ PocketBase 的 JSVM 基于 Goja VM 池运行：**每个 `routerAdd` / `routerUse
 | `POST /api/ktab/admin/webdav/config` | 管理员 | 校验并保存 WebDAV 地址、远程目录、账号密码（留空保持原密码）、定时间隔与本地保留份数。 |
 | `POST /api/ktab/admin/webdav/test` | 管理员 | 通过容器内 `curl -X PROPFIND -H "Depth: 0"`（兼容 `OPTIONS` 回退）实测 WebDAV 连通性与凭据。 |
 | `POST /api/ktab/admin/webdav/backup` | 管理员 | 通过 `$app.store()` 备份互斥锁保护并发（防 Cron 与手动备份同秒冲突），调用 `$app.createBackup(ctx, fileName)` 生成在线一致的 SQLite ZIP 快照，经 `MKCOL` 自动建目录并用 `curl -T` 字节级无损 `PUT` 上传至 WebDAV，同时按 `keep_local_count` 自动清理旧本地快照。 |
+| `POST /api/ktab/admin/webdav/backups` | 管理员 | 通过 `PROPFIND Depth: 1`（自动兼容空体回退与 `<propstat>` 2xx 过滤）实时列举 WebDAV 远程目录中可恢复的 `.zip` 备份，按修改时间倒序返回，404 空目录优雅返回空列表。 |
+| `POST /api/ktab/admin/webdav/restore` | 管理员 | 严格校验目标文件名防路径遍历，互斥锁保护下从 WebDAV 下载至 `backups/` 同分区临时文件，经 `head -c 4` 校验 ZIP 魔数与 `unzip -l` 校验归档**顶层**存在 `data.db`，自动创建恢复前本地安全快照 `ktab-pre-restore-*.zip`（按 `keep_local_count` 自动轮转防堆积）并由 `onBackupCreate`/`onBackupRestore` 排除 `pb_data/ota` 后调用 `$app.restoreBackup(ctx, localRestoreName)` 原地恢复重启；前端严格比对 `/api/ktab/system/status` 进程内存 `instanceId` 变化后，冻结本地防抖/`pagehide` 落盘、清空 IndexedDB 业务缓存与 Outbox（保留会话）并通过 `BroadcastChannel` 同步冻结重载同源所有标签页。 |
 | `POST /api/ktab/admin/sqlite/download` | 管理员 | 即时生成 SQLite ZIP 快照并通过 `e.fileFS` 流式下载到本地。 |
 | `cronAdd("ktab_webdav_auto_backup", "0 * * * *")` | 服务端定时 | 每小时检查 `enabled && auto_interval_hours > 0`，超过设定间隔自动执行一次 SQLite → WebDAV 快照备份。 |
 

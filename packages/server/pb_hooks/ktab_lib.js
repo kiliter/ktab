@@ -1841,12 +1841,31 @@ function verifyWebAuthnSignature(params) {
   return false;
 }
 
+const PROCESS_INSTANCE_STORE_KEY = "ktab_process_instance_id";
+
+/**
+ * 返回当前运行中 PocketBase 进程内存的唯一代际 ID（仅存于 $app.store()，不读取环境变量 KTAB_BOOT_ID）。
+ * 无论是 supervisor 拉起新子进程还是 app.restoreBackup() 通过 execve 原地替换进程，该值都会改变。
+ */
+function resolveProcessInstanceId(app) {
+  if (!app || typeof app.store !== "function") return "";
+  const store = app.store();
+  if (!store) return "";
+  const cached = store.get(PROCESS_INSTANCE_STORE_KEY);
+  if (cached) return String(cached);
+  const generated =
+    "inst-" + Date.now() + "-" + Math.floor(Math.random() * 1000000000);
+  store.set(PROCESS_INSTANCE_STORE_KEY, generated);
+  return generated;
+}
+
 module.exports = {
   AAGUID_PROVIDERS,
   jsonError,
   readBody,
   requireAdmin,
   findFirstOrNull,
+  resolveProcessInstanceId,
   trackBoundedStoreEntry,
   utf8ToBytes,
   bytesToUtf8,

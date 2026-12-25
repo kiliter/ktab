@@ -37,6 +37,7 @@ import {
   getDefaultServerUrl,
   validateAndRefreshSession,
 } from './auth/webauthnClient';
+import { consumeRestoredBackupNotice } from './db/localDb';
 import { AssetUpdateBanner } from './components/AssetUpdateBanner';
 import {
   BottomDock,
@@ -367,6 +368,7 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     const serverUrl = userSession?.serverUrl || getDefaultServerUrl();
+    const restoredFile = consumeRestoredBackupNotice();
 
     void fetchSystemStatus(serverUrl).then(async (status) => {
       if (cancelled) return;
@@ -381,13 +383,21 @@ export function App() {
         if (cancelled) return;
         if (!verified.valid) {
           setUserSession(null);
-        } else if (
-          verified.session &&
-          (verified.session.role !== userSession.role ||
-            verified.session.token !== userSession.token ||
-            verified.session.displayName !== userSession.displayName)
-        ) {
-          setUserSession(verified.session);
+          if (restoredFile) {
+            pushNotice(`已回滚至备份 ${restoredFile}，请使用该时间点的账号重新登录`);
+          }
+        } else {
+          if (
+            verified.session &&
+            (verified.session.role !== userSession.role ||
+              verified.session.token !== userSession.token ||
+              verified.session.displayName !== userSession.displayName)
+          ) {
+            setUserSession(verified.session);
+          }
+          if (restoredFile) {
+            pushNotice(`已从 WebDAV 备份 ${restoredFile} 恢复全站数据`);
+          }
         }
       }
       setBootPhase('ready');
@@ -1564,6 +1574,32 @@ export function App() {
     />
   );
 
+  const toastNode = toast ? (
+    <div
+      className={`fixed ${
+        viewMode === 'workspace' && userSession?.token && appearance.showBottomDock
+          ? 'bottom-[88px]'
+          : 'bottom-6'
+      } left-1/2 -translate-x-1/2 z-50 max-w-[460px] glass-popover rounded-full px-4 py-2 animate-card-enter flex items-center gap-2.5 pointer-events-none`}
+    >
+      <span className="w-6 h-6 rounded-full bg-[#171512] text-[#F5E1A4] ring-1 ring-[#D4AF37]/55 flex items-center justify-center shrink-0">
+        {toast.kind === 'launch' ? (
+          <ExternalLink className="w-3.5 h-3.5" />
+        ) : (
+          <Check className="w-3.5 h-3.5" />
+        )}
+      </span>
+      <span className="text-xs font-semibold text-[#1C1917] truncate">
+        {toast.text}
+      </span>
+      {toast.badge && (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#D4AF37]/18 text-[#7A5B22] shrink-0">
+          {toast.badge}
+        </span>
+      )}
+    </div>
+  ) : null;
+
   // 1. First-boot admin initialization check
   if (bootPhase === 'checking' && !userSession?.token) {
     return (
@@ -1619,6 +1655,7 @@ export function App() {
           />
         </Suspense>
         {assetBannerNode}
+        {toastNode}
       </div>
     );
   }
@@ -1922,29 +1959,7 @@ export function App() {
 
       {assetBannerNode}
 
-      {toast && (
-        <div
-          className={`fixed ${
-            appearance.showBottomDock ? 'bottom-[88px]' : 'bottom-6'
-          } left-1/2 -translate-x-1/2 z-50 max-w-[460px] glass-popover rounded-full px-4 py-2 animate-card-enter flex items-center gap-2.5 pointer-events-none`}
-        >
-          <span className="w-6 h-6 rounded-full bg-[#171512] text-[#F5E1A4] ring-1 ring-[#D4AF37]/55 flex items-center justify-center shrink-0">
-            {toast.kind === 'launch' ? (
-              <ExternalLink className="w-3.5 h-3.5" />
-            ) : (
-              <Check className="w-3.5 h-3.5" />
-            )}
-          </span>
-          <span className="text-xs font-semibold text-[#1C1917] truncate">
-            {toast.text}
-          </span>
-          {toast.badge && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#D4AF37]/18 text-[#7A5B22] shrink-0">
-              {toast.badge}
-            </span>
-          )}
-        </div>
-      )}
+      {toastNode}
 
       <ContextMenu
         menu={contextMenu}
