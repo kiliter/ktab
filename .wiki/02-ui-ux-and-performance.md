@@ -12,7 +12,7 @@
   - 晶透基底：`rgba(255, 255, 255, ...)` 多层对角镜面高光渐变（**全站 `0` 个 `backdrop-filter: blur(...)`**），壁纸柔和透出且大弹窗/网格 120fps 零合成卡顿；
   - 极细浅香槟金外框：`1px solid rgba(194, 168, 120, 0.52)` + 顶部晶莹内高光 `inset 0 1px 0 rgba(255, 255, 255, 0.72)`；
   - **四隅微刻纺锤星芒角（`.hud-corners`）**：零额外 DOM，纯 CSS Data-URI SVG 在磁贴、日历与浮层四角微刻贴合圆角曲率的香槟金同心弧丝与精微尖菱星芒（亮态 `#a58246`/`#c99a45`，暗态 `#dfc695`/`#fae4b2`），彻底替代与圆角割裂的生硬 `┌ ┐ └ ┘` 直角，悬停仅通过纯 GPU `opacity` + `transform: scale(...)` 扩张锁定；
-  - **《丝之歌》虹彩流体动态缩放阵盘（[`SilkFolderFrame.tsx`](../packages/web/src/components/SilkFolderFrame.tsx)）**：桌面平铺式子分组阵盘，持久化在 `AppearanceConfig.folders` 随 `user_settings` 自动本地持久化与 PocketBase 多端同步；通过 `ResizeObserver` 1:1 像素重绘对称织者轮廓、顶部骨针花冠（支持绯红丝核/纯香槟金切换）、四角锋锐尖翼卷须与双层棱镜虹彩流体光轨（空闲 0 动画，仅悬停/拖入/缩放时激活，0 `backdrop-filter`）；支持右下角丝金手柄实时拖拉改变行列尺寸（`2×1`~`6×6`，默认 `4×4`）、双击标题行内重命名、ConfirmDialog 安全解散（内部书签自动回归桌面），以及 `@dnd-kit` 双向拖入/拖出/阵盘内重排。
+  - **《丝之歌》哥特镂空骨雕动态缩放阵盘（[`SilkFolderFrame.tsx`](../packages/web/src/components/SilkFolderFrame.tsx)）**：桌面平铺式子分组阵盘，持久化在 `AppearanceConfig.folders` 随 `user_settings` 自动本地持久化与 PocketBase 多端同步；通过 `ResizeObserver` 在 1:1 真实像素坐标系下参数化绘制变粗细书法骨雕轮廓（左上外翘主骨棘 + 3 枚 `evenodd` 镂空骨眼 + 74% 渐尖顶梁、右下双蔓交缠荆棘花卷 + 波浪渐尖底梁、右上分叉双刺与左下开放呼吸断口、左右腰际悬停张翼镂空指针徽 `◄` `►`、顶部古典衬线标题与大黄蜂双角缠丝线轴分割纹章、内部卡片悬停斜对角骨爪锁定框及右下隐形融合双棘缩放手柄）；亮壁纸采用与全站 `.hud-corners` 同源的温润 18K 哑光香槟古铜金三色阶立体渐变（`#BE9B5E → #9A7840 → #7D5F2D`）镶 `0.75px` 珠光暖白浮雕微边 + 无界羽化高透晶纱，暗壁纸采用暖曜石烟熏羽化底纱（`rgba(20, 18, 15, ...)`）托起月光象牙香槟骨瓷立体渐变（`#FDF6E7 → #E5CFA3 → #C4A66E`）（空闲 0 动画，0 `backdrop-filter`，0 `drop-shadow`）；支持实时拖拉改变行列尺寸（`1×1`~`6×6`）、双击标题行内重命名、`ConfirmDialog` 安全解散及 `@dnd-kit` 双向拖入/拖出/阵盘内重排。
   - 悬停流动菱形暗纹（`diamond-lattice-flow`）：空闲态收缩至 `inset: 0` 且零运行动画，仅在 `:hover::before` 扩展至 `-20px` 并挂载 `will-change: transform` 驱动无缝对角流动；
   - 渐隐金线分隔（`.gold-hairline-divider`）与哑光香槟金描边胶囊（`border-[#DDD0B6] text-[#8E7347]`）。
 - **暗壁纸自适应态（`[data-wp-tone="dark"]` · 熏黑琉璃 + 淡香槟金细线）**：
@@ -55,7 +55,8 @@
   - **右列（`md:justify-self-end`）**：云同步状态弹出层（`已同步` / `同步中...` / `离线缓存` / `仅本地`）、`扩展` 本机直下与开发者安装引导按钮（仅普通网页访问 `!isRunningInExtensionHost()` 时展示，扩展新标签页宿主内自动收起，同时在 `GeneralTab.tsx` 保留常驻入口打开 `ExtensionGuideModal.tsx`）、`收藏` 快捷抓取、`设置` 系统设置中心、`Kevin`/用户下拉菜单（刷新同步、重置本地数据、切换账号/登录页、退出登录）。
 
 ### 2.2 左上角节假日日历 `CalendarWidget`（`packages/web/src/components/CalendarWidget.tsx`）
-- 固定定位于 `fixed top-[68px] left-5 z-40`，**默认展开**（`expanded = true`，宽 `228px` 紧凑月历牌），仅通过顶部折叠/展开按钮手动切换（**严禁**点击空白处或按 `Esc` 自动收起）。
+- 固定定位于 `fixed top-[60px] left-5 z-40`，**默认展开**（`expanded = true`，宽 `224px` 恒定宽度紧凑月历牌），仅通过顶部折叠/展开按钮平滑手风琴切换（**严禁**点击空白处或按 `Esc` 自动收起）。
+- **双层静止命中防抖 120fps 3D 倾斜与扫光**：外层 `<aside className="calendar-hit-zone">` 保持 100% 物理静止并统一接管 `onMouseEnter/Move/Leave`（缓存静止外框 `hitZoneRef.current.getBoundingClientRect()`，折叠切换或拖拽期自动失效/复位）；内层 `.calendar-surface.glass-crystal` 通过 `requestAnimationFrame`（0 React `setState`）驱动 `perspective(780px)` 丝滑 3D 倾斜、`--mx`/`--my` 24K 游标聚光、`.tile-hover-sheen` 对角香槟金扫光与 `.hud-corners` 扩张（CSS 均由 `.calendar-hit-zone:hover` 触发，四边边缘 0 抽搐抖动）。
 - 纯本地计算（`packages/web/src/data/calendarData.ts`），支持中国法定节假日 `休`/`班` 角标、农历、二十四节气、国际节日与未来 60 天倒计时。**严禁引入任何 iCloud/CalDAV 日历同步功能**。
 
 ### 2.3 独立时钟 `HeroClock`（`packages/web/src/components/HeroClock.tsx`）
@@ -77,17 +78,17 @@
 - **拖拽排序零偏移**：`@dnd-kit` `<DragOverlay>` 必须通过 `createPortal(..., document.body)` 挂载到 `document.body`，且 `.ktab-scroll` **严禁设置 `contain: layout`**，确保拖拽浮层与碰撞矩形 100% 与视口对齐。
 
 ### 2.6 Portaled 18K 烫金多环境 HUD 列表 `EnvHudPopover`（`packages/web/src/components/EnvHudPopover.tsx`）与悬浮快捷栏 `BottomDock`（`packages/web/src/components/BottomDock.tsx`）
-- **双层防抖结构与浮层自身节点同款 3D 晃动 + 扫光（v1.2.7 恢复并升级）**：
-  - **外层静止容器（`.env-hud-dock`）**：经 `createPortal(..., document.body)` 挂载，承担 `position: fixed` 坐标（`left`/`top`/`bottom`/`width`）、隐形悬停桥接带（`-top-5`/`-bottom-5`）、18K 金针系泊线（`.env-tether-beam`）以及 `onMouseEnter={onKeepOpen}` / `onMouseLeave={onScheduleClose}` 与 `onMouseMove={(e) => e.stopPropagation()}`，**外层绝不施加 3D 倾斜**，从根源杜绝边缘抖动及与 `bottom` 向上翻转定位冲突。
-  - **内层 3D 烫金面板（`.env-hud-surface`）**：在全站 0 `backdrop-filter` 基线下，恢复与网格节点完全一致的 120fps `requestAnimationFrame` 实时 3D 倾斜（`perspective(720px) rotateX(...) rotateY(...) translateY(-5px) scale(1.024)`，跟手期间挂载 `data-tracking="true"` 暂停 CSS `transform` transition 消除滞后，移出恢复 `260ms` 弹性回正）、`--mx`/`--my` 24K 径向聚光与边框流光、`.tile-hover-sheen` 对角香槟金扫光光刃，以及 `inset: 7px` + `scale(1.015)` 防圆角裁切的四角 `1px` 直折角金线锁定。
+- **双层静止命中防抖结构、《丝之歌》顶冠/底托微雕与 120fps 3D 晃动 + 扫光**：
+  - **外层静止容器（`.env-hud-dock`）**：经 `createPortal(..., document.body)` 挂载，承担 `position: fixed` 坐标（`left`/`top`/`bottom`/`width`）、覆盖 `tetherLen + 14` 全间距的隐形悬停桥接带、精准咬合顶冠/底托的 18K 金针系泊线（`.env-tether-beam`）以及**统一接管 `onMouseEnter` / `onMouseMove` / `onMouseLeave` 与 `.env-hud-dock:hover` CSS 选择器**（严格缓存静止 `dockRef.current.getBoundingClientRect()`，**外层绝不施加 3D 倾斜，内层 `.env-hud-surface` 绝不直绑 `:hover` 或鼠标进出事件**），从根源彻底消除底边/侧边 `1~5px` 抬升脱离光标导致的 60Hz 边缘抽搐抖动及 `bottom` 向上翻转冲突。
+  - **内层 3D 烫金面板（`.env-hud-surface`）与《丝之歌》巴洛克顶冠/底托**：在全站 0 `backdrop-filter` / 0 `drop-shadow` 基线下，通过 `requestAnimationFrame` 实时驱动 `perspective(720px) rotateX(...) rotateY(...) translateY(-5px) scale(1.024)`（跟手期 `data-tracking="true"` 暂停 CSS `transform` transition，移出恢复 `260ms` 弹性回正）、`--mx`/`--my` 24K 径向聚光、`.tile-hover-sheen` 对角扫光与 `.hud-corners` 微刻弧角；同时在 `.env-hud-surface` 内（`.env-hud-clip` 之外，不被 `overflow: hidden` 裁切且随面板 1:1 同步 3D 倾斜）上下居中挂载 **《丝之歌》顶部大黄蜂面具巴洛克卷草冠（`EnvSilksongCrownSvg`，`top: -18px`，`236×26px`）** 与 **底部圣甲虫圆印直立 S/Ƨ 涡卷莨菪羽叶托（`EnvSilksongPedestalSvg`，`bottom: -14px`，`220×20px`）**——全部采用闭合变粗细三次贝塞尔实体轮廓 + `fillRule="evenodd"` 镂空眼孔/甲壳缝 + 左右 `<g transform="translate(W, 0) scale(-1, 1)">` 镜像对称，配合暗壁纸三色阶月光暖象牙香槟金（`#FFFDF5 → #EAD3A2 → #C8A86C` + `0.65px` 暖曜石浮雕托底微边）与亮壁纸 18K 香槟古铜金（`#CCA764 → #9E7B42 → #7E5F2D` + `0.65px` 珠光暖白浮雕托底微边）。
 - **悬浮晶透香槟金 `BottomDock`（`packages/web/src/components/BottomDock.tsx`）**：
   - **跨分组全局固定与零迁移多端云同步**：固定列表有序保存在 `AppearanceConfig.dockBookmarkIds`，随 `user_settings` 自动同步至 IndexedDB、`localStorage` 快映、`BroadcastChannel`、JSON 备份与 PocketBase 云端；支持网格节点右键「固定到底部 Dock 栏 / 从底部 Dock 栏移除」、直接拖拽网格卡片入栏（`useDroppable` 磁吸高亮），以及 Dock 内右键左移/右移排序、定位所属空间分组与移除。
   - **120fps 纯 GPU 高斯鱼眼波浪放大与特效联动**：鼠标横滑时通过 `rAF` 计算高斯距离权重驱动 `translate3d(pushX, liftY, 0) scale(...) rotateX/Y(...)` 抛物线抬升与邻位自然推开（0 Flexbox 宽高重排、0 React `setState`），叠加 `--dock-mx`/`--dock-my` 24K 游标流光边框、悬停流动菱格暗纹、新入栏 3D 弹簧跃入 + 金色冲击波光环 + 2x Retina 粒子星爆（`emitGoldStarburst`）、点击双跳弹性启动与向上弹出的多环境 `EnvHudPopover`。
 - **行悬停零重渲染**：行悬停 **100% 使用纯 CSS Tailwind `group/row` 工具类**，常态为温润珠光白瓷/哑光曜石内嵌卡，悬停瞬切曜石黑底 `#161411`（暗壁纸 `#0D0C0A`）+ 18K 金边与香槟金箭头，严禁引入 `hoveredEnvId` 等 React state，维持 0 重渲染、120fps 跟手滑动。
-- **智能上下翻转与防裁切**（`ShortcutCard.tsx` `computePopoverCoords`）：
-  - 翻转判定：`openAbove = spaceBelow < estH + 20 && rect.top > spaceBelow`（`estH = Math.min(392, 52 + envs.length * 54)`）。
-  - 向上弹出（`placement === 'top'`）使用 `bottom: window.innerHeight - rect.top + gap`、`top: undefined` 定位（严禁依赖行内 `transform: translateY(-100%)`，避免被 `.env-hud-dock` 入场动画终态覆盖），同时 18K 金针系泊线反转为 `flex-col-reverse` + `bg-gradient-to-t` 贴合卡片上边缘。
-  - 列表滚动高度动态计算：`maxListHeight = Math.min(340, Math.max(140, Math.floor(availableSpace - 64)))`，保证 1440×900 下 6 环境完整展示零半行裁切。
+- **智能上下翻转、顶冠/底托视口净空防裁切与零延迟四级渐进景深虚化**（`ShortcutCard.tsx` `computePopoverCoords`、`BottomDock.tsx` & `EnvHudPopover.tsx`）：
+  - 系泊间距与净空预留：卡片与 Dock 打开 `EnvHudPopover` 的 `gap` 分别设为 `34px` 与 `30px`（`1px` 香槟丝线以 `z-10` 悬停在大黄蜂双角尖外侧渐隐，绝不遮挡 `z-30` 面具或圣甲虫圆印），翻转判定 `openAbove = spaceBelow < estH + 38 && anchorRect.top > spaceBelow` 与列表高度 `maxListHeight` 均额外预留 `18px` 纹章净空，杜绝贴近视口顶/底边缘时大黄蜂双角或底托被裁切。
+  - 零延迟四级无痕渐进景深虚化：仅在浮层弹出时于静止 `opacity: 1` 外层 `.env-hud-dock` 下挂载 4 层平级兄弟节点 `.env-hud-blur-s1..s4`（`4px → 10px → 18px → 28px` 透明镜头渐进模糊，入场滑入动画下放至 `.env-hud-enter` 避免父级 `opacity < 1` 触发 Blink Backdrop Root 延迟，空闲态严格 `0` 个 `backdrop-filter` 图层），同时 `.env-hud-surface` 与 `::after` 声明 `outline: 1px solid transparent; backface-visibility: hidden` 消除 3D 旋转斜边采样锯齿。
+  - 向上弹出（`placement === 'top'`）使用 `bottom: window.innerHeight - anchorRect.top + gap`、`top: undefined` 定位（严禁依赖行内 `transform: translateY(-100%)`），同时 18K 金针系泊线反转为 `flex-col-reverse` 并自动在圣甲虫底托外侧优雅渐隐。
 - **交互细节**：右侧 `<kbd>`（`opacity-100 group-hover/row:opacity-0`）与 `<ArrowUpRight>`（`opacity-0 group-hover/row:opacity-100`）常驻固定槽位严格互斥，绝不重叠；支持 `1`~`9` 键盘直达、一键复制 URL、点击后行闪现翡翠绿 `!bg-emerald-600` + `✓` 且**浮层保持打开**支持连续打开多个环境。
 
 ### 2.7 全局 Z-Index 层级表与嵌套 `Escape` 隔离

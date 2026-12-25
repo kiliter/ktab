@@ -27,10 +27,19 @@ test("Smoothness & hover-fx guard: zero icon animations & zero backdrop-filter w
   assert.match(modalShell, /glass-modal/, "ModalShell must use zero-backdrop-filter .glass-modal for 120fps scroll");
 
   const css = readWebFile("index.css");
+  const cssWithoutEnvHalo = css.replace(
+    /\.env-hud-blur-s[1-4]\s*\{[^}]*\}/g,
+    ""
+  );
   assert.equal(
-    /backdrop-filter\s*:/i.test(css),
+    /backdrop-filter\s*:/i.test(cssWithoutEnvHalo),
     false,
-    "Zero real-time backdrop-filter blur passes in index.css"
+    "Zero idle/card/modal backdrop-filter blur passes in index.css (only on-demand stationary .env-hud-blur-s1..s4 siblings are allowed)"
+  );
+  assert.match(
+    css,
+    /\.env-hud-blur-s4[\s\S]*?backdrop-filter:\s*blur\(28px\)/,
+    "EnvHudPopover must render deep 28px progressive .env-hud-blur-s4 sibling plateau behind Silksong crown & pedestal"
   );
   assert.equal(
     css.includes("live-icon"),
@@ -100,7 +109,7 @@ test("BAN-18 & PIT-22 guard: scrollable modals pin header and footer buttons", (
   assert.match(settingsModal, /shrink-0/);
 });
 
-test("CalendarWidget locks identical width across expanded and collapsed states with smooth accordion", () => {
+test("CalendarWidget locks identical width across expanded and collapsed states with smooth accordion and zero-jitter rAF 3D tilt", () => {
   const cal = readWebFile("components/CalendarWidget.tsx");
   assert.equal(
     /expanded\s*\?\s*['"][^'"]*w-\[/.test(cal),
@@ -110,6 +119,11 @@ test("CalendarWidget locks identical width across expanded and collapsed states 
   assert.match(cal, /w-\[224px\]/);
   assert.match(cal, /grid-rows-\[1fr\]/);
   assert.match(cal, /grid-rows-\[0fr\]/);
+  assert.match(cal, /calendar-hit-zone/, "CalendarWidget must use stationary outer .calendar-hit-zone for pointer events");
+  assert.match(cal, /hitZoneRef\.current\?\.getBoundingClientRect\(\)/, "CalendarWidget must cache stationary hitZoneRef rect");
+  assert.match(cal, /perspective\(780px\)\s*rotateX\(/, "CalendarWidget must drive 120fps rAF 3D hover tilt");
+  assert.match(cal, /el\.dataset\.tracking\s*=\s*'true'/, "CalendarWidget must pause CSS transform transition during live rAF tracking");
+  assert.match(cal, /tile-hover-sheen/, "CalendarWidget must sweep diagonal champagne-gold sheen on hover");
 });
 
 test("BAN-16 & BAN-17 guard: AuthPage uses minimalist progressive flow with zero self-register or 3-tab bar", () => {
@@ -175,12 +189,32 @@ test("BottomDock & EnvHudPopover guard: right-click pin-to-dock, Gaussian magnif
   const envHud = readWebFile("components/EnvHudPopover.tsx");
   assert.match(envHud, /perspective\(720px\)\s*rotateX\(/, "EnvHudPopover must restore node-like rAF 3D hover tilt");
   assert.match(envHud, /el\.dataset\.tracking\s*=\s*'true'/, "EnvHudPopover must pause CSS transform transition during live rAF tracking");
+  assert.match(envHud, /dockRef\.current\?\.getBoundingClientRect\(\)/, "EnvHudPopover must cache stationary outer dockRef rect to prevent edge oscillation");
+  assert.equal(/surfaceRef\.current\?\.getBoundingClientRect\(\)/.test(envHud), false, "EnvHudPopover must NOT measure moving surfaceRef rect");
+  assert.match(envHud, /EnvSilksongCrownSvg/, "EnvHudPopover must mount top Silksong Hornet mask baroque crown");
+  assert.match(envHud, /EnvSilksongPedestalSvg/, "EnvHudPopover must mount bottom Silksong Scarab seal acanthus pedestal");
+  assert.match(envHud, /translate\(244,\s*0\)\s*scale\(-1,\s*1\)/, "EnvSilksongCrownSvg must mirror right baroque vine symmetrically");
+  assert.match(envHud, /translate\(228,\s*0\)\s*scale\(-1,\s*1\)/, "EnvSilksongPedestalSvg must mirror right acanthus wing symmetrically");
+  assert.match(envHud, /#FFFDF5[\s\S]*?#EAD3A2[\s\S]*?#C8A86C/i, "Dark wallpaper Silksong HUD emblems must use 3-stop moonlight ivory champagne gradient");
+  assert.match(envHud, /#63461A[\s\S]*?#85622C[\s\S]*?#A47E43/i, "Light wallpaper Silksong HUD emblems must use smooth pure-vector burnished antique bronze gradient without thick white stroke jaggies");
+  assert.equal(/drop-shadow\s*\(/i.test(envHud), false, "EnvHudPopover Silksong SVGs must keep 0 filter: drop-shadow");
+  assert.match(envHud, /tetherLen\s*\+\s*1[4-8]/, "EnvHudPopover invisible hover bridge must cover tetherLen + clearance gap");
+  assert.match(envHud, /env-tether-beam[^"]*z-10/, "EnvHudPopover tether must sit at z-10 strictly behind z-30 .env-hud-enter so it never overlaps Hornet's mask crown");
+  assert.match(envHud, /env-hud-enter\s+relative\s+z-30/, "EnvHudPopover surface wrapper must animate entrance separately at z-30 so .env-hud-dock stays opacity:1 from t=0ms for zero-delay backdrop-filter");
   assert.match(envHud, /tile-hover-sheen/, "EnvHudPopover must sweep diagonal champagne-gold foil sheen on hover");
   assert.match(envHud, /env-tether-pulse-up/, "EnvHudPopover must render full-length flowing gold tether line");
   assert.match(envHud, /env-hud-clip/, "EnvHudPopover must keep inner clip separate so 4-edge flowing gold rim is unclipped");
 
+  const shortcutCard = readWebFile("components/ShortcutCard.tsx");
+  assert.match(shortcutCard, /const\s+gap\s*=\s*3[0-8]\b/, "ShortcutCard must reserve >=30px unobstructed gap above Silksong Hornet crown");
+  assert.match(shortcutCard, /crownClearance\s*=\s*18\b/, "ShortcutCard must reserve 18px viewport clearance for Silksong crown/pedestal");
+
   const css = readWebFile("index.css");
   assert.match(css, /\.env-hud-surface::after[\s\S]*?conic-gradient\([\s\S]*?var\(--prism-angle\)/, "EnvHudPopover must animate 4-edge hot-stamped champagne-gold flowing border");
+  assert.equal(/\.env-hud-surface:hover\b/.test(css), false, "index.css must NOT bind :hover directly on moving .env-hud-surface (causes edge jitter)");
+  assert.match(css, /\.env-hud-dock:hover\s+\.env-hud-surface/, "index.css must drive EnvHudPopover hover strictly from stationary .env-hud-dock:hover");
+  assert.equal(/\.glass-crystal:hover\b/.test(css), false, "index.css must drive CalendarWidget hover strictly from stationary .calendar-hit-zone:hover");
+  assert.match(css, /\.calendar-hit-zone:hover\s+\.calendar-surface/, "index.css must highlight .calendar-surface via stationary .calendar-hit-zone:hover");
 
   const topDock = readWebFile("components/TopDock.tsx");
   assert.match(topDock, /role="tab"[\s\S]*?onClick=\{\(\) => onSelectGroup\(g\.id\)\}/, "TopDock group capsule outer container must bind full-pill click & double-click");
@@ -278,9 +312,14 @@ test("Silksong iridescent resizable folder & spindle-faceted .hud-corners guard:
   const css = readWebFile("index.css");
   assert.match(css, /\.hud-corners[\s\S]*?data:image\/svg\+xml/, ".hud-corners must use micro-engraved spindle-faceted SVG arcs instead of stiff 90-degree straight brackets");
   assert.match(css, /\.silksong-frame[\s\S]*?--silk-irid-1:/, ".silksong-frame must define high-contrast iridescent fluid tokens for light & dark wallpapers");
+  assert.match(css, /\.silksong-frame[\s\S]*?--silk-bone-hi:\s*#be9b5e/i, "Light wallpaper Silksong frame must use 18K brushed champagne-bronze 3-stop gradient tokens");
+  assert.match(css, /\[data-wp-tone="dark"\]\s*\.silksong-frame[\s\S]*?--silk-bone:\s*#e5cfa3/i, "Dark wallpaper Silksong frame must use warm moonlight-ivory champagne tokens");
+  assert.equal(/#261e17|%23261e17|#2e241b/i.test(css), false, "Light wallpaper Silksong CSS must never use jarring dark ink #261e17/#2e241b");
   assert.match(css, /@keyframes\s+silk-fluid-flow/, ".silksong-frame must animate iridescent fluid border only on hover/drop/resize");
 
   const folderComp = readWebFile("components/SilkFolderFrame.tsx");
+  assert.match(folderComp, /var\(--silk-bone-hi\)/, "SilkFolderFrame SVGs must render 3-stop champagne/ivory relief linearGradients");
+  assert.match(folderComp, /var\(--silk-bone-lo\)/, "SilkFolderFrame SVGs must anchor 0px bone needle tips with --silk-bone-lo");
   assert.match(folderComp, /useSortable/, "SilkFolderFrame must register a @dnd-kit sortable item so folders drag like normal tiles");
   assert.match(folderComp, /useDroppable/, "SilkFolderFrame must register a @dnd-kit droppable target for drag-in");
   assert.match(folderComp, /DragOverlayFolder/, "SilkFolderFrame must export DragOverlayFolder for silky folder drag overlay");

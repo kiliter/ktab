@@ -42,9 +42,20 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          dnd: ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
-          pocketbase: ['pocketbase'],
+        manualChunks(id) {
+          if (
+            id.includes('/node_modules/react/') ||
+            id.includes('/node_modules/react-dom/') ||
+            id.includes('/node_modules/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
+          if (id.includes('/node_modules/@dnd-kit/')) {
+            return 'dnd';
+          }
+          if (id.includes('/node_modules/pocketbase/')) {
+            return 'pocketbase';
+          }
         },
       },
     },

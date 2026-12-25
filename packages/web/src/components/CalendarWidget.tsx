@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   ChevronDown,
@@ -16,10 +16,21 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
 interface Props {
   wallpaperTone: WallpaperTone;
+  vividHover?: boolean;
+  isAnyDragging?: boolean;
 }
 
-export const CalendarWidget: React.FC<Props> = React.memo(({ wallpaperTone }) => {
+export const CalendarWidget: React.FC<Props> = React.memo(
+  ({ wallpaperTone, vividHover = true, isAnyDragging = false }) => {
   const isDarkWp = wallpaperTone === 'dark';
+  const hitZoneRef = useRef<HTMLElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const pointerPosRef = useRef<{ clientX: number; clientY: number }>({
+    clientX: 0,
+    clientY: 0,
+  });
   const today = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => formatDateKey(today), [today]);
 
@@ -97,10 +108,93 @@ export const CalendarWidget: React.FC<Props> = React.memo(({ wallpaperTone }) =>
     setSelectedKey(todayKey);
   };
 
+  const cancelPendingRaf = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
+
+  const resetSurfaceTilt = useCallback(() => {
+    cancelPendingRaf();
+    rectRef.current = null;
+    if (surfaceRef.current) {
+      delete surfaceRef.current.dataset.tracking;
+      surfaceRef.current.style.transform = '';
+    }
+  }, [cancelPendingRaf]);
+
+  useEffect(() => cancelPendingRaf, [cancelPendingRaf]);
+
+  // 折叠/展开高度变化时失效静止命中框几何缓存，下次 mousemove 惰性重读最新高度
+  useEffect(() => {
+    rectRef.current = null;
+  }, [expanded]);
+
+  useEffect(() => {
+    if (isAnyDragging) {
+      resetSurfaceTilt();
+    }
+  }, [isAnyDragging, resetSurfaceTilt]);
+
+  const handleMouseEnter = () => {
+    if (isAnyDragging) return;
+    rectRef.current = hitZoneRef.current?.getBoundingClientRect() ?? null;
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLElement>) => {
+    if (isAnyDragging) return;
+    if (!rectRef.current) {
+      rectRef.current = hitZoneRef.current?.getBoundingClientRect() ?? null;
+    }
+    pointerPosRef.current.clientX = e.clientX;
+    pointerPosRef.current.clientY = e.clientY;
+
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = window.requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      const el = surfaceRef.current;
+      const rect = rectRef.current;
+      if (!el || !rect) return;
+
+      if (el.dataset.tracking !== 'true') {
+        el.dataset.tracking = 'true';
+      }
+
+      const x = Math.max(0, Math.min(rect.width, pointerPosRef.current.clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, pointerPosRef.current.clientY - rect.top));
+      el.style.setProperty('--mx', `${x}px`);
+      el.style.setProperty('--my', `${y}px`);
+
+      const px = rect.width > 0 ? x / rect.width : 0.5;
+      const py = rect.height > 0 ? y / rect.height : 0.5;
+      const tiltMax = vividHover ? 5.5 : 3.2;
+      const liftY = vividHover ? -3.5 : -2;
+      const scaleVal = vividHover ? 1.018 : 1.01;
+      const rotY = (px - 0.5) * tiltMax * 2;
+      const rotX = (0.5 - py) * tiltMax * 2;
+      el.style.transform = `perspective(780px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(${liftY}px) scale(${scaleVal})`;
+    });
+  };
+
+  const handleMouseLeave = () => {
+    resetSurfaceTilt();
+  };
+
   return (
-    <aside className="fixed top-[60px] left-5 z-40 select-none">
-      <div className="glass-crystal rounded-2xl w-[224px] px-2.5 py-1.5">
+    <aside
+      ref={hitZoneRef}
+      onMouseEnter={handleMouseEnter}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
+      className="calendar-hit-zone fixed top-[60px] left-5 z-40 select-none"
+    >
+      <div
+        ref={surfaceRef}
+        className="calendar-surface glass-crystal rounded-2xl w-[224px] px-2.5 py-1.5"
+      >
         <div aria-hidden="true" className="hud-corners" />
+        <div aria-hidden="true" className="tile-hover-sheen" />
 
         {/* Always-visible header toggle bar (clicking toggles expand/collapse; clicking blank canvas does NOT collapse) */}
         <button
@@ -377,6 +471,7 @@ export const CalendarWidget: React.FC<Props> = React.memo(({ wallpaperTone }) =>
       </div>
     </aside>
   );
-});
+  }
+);
 
 CalendarWidget.displayName = 'CalendarWidget';

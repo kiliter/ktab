@@ -142,7 +142,8 @@ const ShortcutCardInner: React.FC<Props> = ({
       const anchorRect = tileRect ?? outerRect;
       const popW = 266;
       const estH = Math.min(392, 52 + envs.length * 54);
-      const gap = 14;
+      const gap = 34;
+      const crownClearance = 18;
 
       const cardCenterX = anchorRect.left + anchorRect.width / 2;
       let left = cardCenterX - popW / 2;
@@ -150,9 +151,13 @@ const ShortcutCardInner: React.FC<Props> = ({
       const tetherOffsetX = Math.max(24, Math.min(popW - 24, cardCenterX - left));
 
       const spaceBelow = window.innerHeight - outerRect.bottom;
-      const openAbove = spaceBelow < estH + 20 && anchorRect.top > spaceBelow;
+      const openAbove =
+        spaceBelow < estH + 20 + crownClearance && anchorRect.top > spaceBelow;
       const availableSpace = openAbove ? anchorRect.top : spaceBelow;
-      const maxListHeight = Math.min(340, Math.max(140, Math.floor(availableSpace - 64)));
+      const maxListHeight = Math.min(
+        340,
+        Math.max(140, Math.floor(availableSpace - (64 + crownClearance)))
+      );
 
       setCoords({
         left,

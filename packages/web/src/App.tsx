@@ -1912,7 +1912,13 @@ export function App() {
         )}
       </DndContext>
 
-      {appearance.showCalendar && <CalendarWidget wallpaperTone={wallpaperTone} />}
+      {appearance.showCalendar && (
+        <CalendarWidget
+          wallpaperTone={wallpaperTone}
+          vividHover={appearance.hoverIntensity === 'vivid'}
+          isAnyDragging={Boolean(activeDragId)}
+        />
+      )}
 
       {assetBannerNode}
 

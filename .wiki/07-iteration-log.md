@@ -11,6 +11,24 @@
 
 ---
 
+## v1.3.1 — 《丝之歌》实机级哥特镂空骨雕文件夹重绘、多环境大黄蜂巴洛克顶冠与圣甲虫底托、零延迟四级渐进景深虚化及日历无抖动 3D 倾斜（2026-12-25）
+
+- **迭代目标**：按《空洞骑士：丝之歌》实机原画 1:1 重塑平铺文件夹的变粗细镂空骨雕与亮/暗双色系立体香槟骨瓷材质；为多环境弹出框（`EnvHudPopover`）精雕大黄蜂面具巴洛克卷草顶冠与圣甲虫羽叶底托、配备零延迟无痕四级渐进景深虚化并根治边缘悬停抽搐抖动；同时为左上角日历（`CalendarWidget`）接入同款零抖动 120fps `rAF` 3D 倾斜与对角扫光。
+- **核心变更**：
+  - `[web/silksong-folder]` [`SilkFolderFrame.tsx`](../packages/web/src/components/SilkFolderFrame.tsx)、[`CreateFolderModal.tsx`](../packages/web/src/components/CreateFolderModal.tsx) & [`index.css`](../packages/web/src/index.css)：
+    - 废弃旧版等宽细线闭合几何框，在 `viewBox="0 0 ${w} ${h}"` 1:1 真实像素坐标系下采用变粗细三次贝塞尔实体笔锋 + `fillRule="evenodd"` 高通透镂空骨眼重绘（左上 44px 哥特弯肩主骨棘、右下双波次交缠双纺锤荆棘蔓卷、左下 100% 悬空呼吸留白、左右腰际双翼镂空指针徽 `◄` `►`、多行大黄蜂新月双角丝环顶章与单行 `◄ TITLE ►` 对称侧针夹持、内部悬停同步抬升锁定的斜对角骨爪框及净空隐形缩放手柄）；
+    - 亮壁纸升级为 18K 哑光香槟古铜金三色阶立体渐变（`#BE9B5E → #9A7840 → #7D5F2D`）+ 珠光暖白浮雕托底微边与无界径向羽化晶纱（彻底清除死黑墨块）；暗壁纸升级为月光象牙香槟骨瓷三色阶渐变（`#FDF6E7 → #E5CFA3 → #C4A66E`）+ 暖曜石无界羽化底纱。
+  - `[web/env-hud & calendar-3d]` [`EnvHudPopover.tsx`](../packages/web/src/components/EnvHudPopover.tsx)、[`CalendarWidget.tsx`](../packages/web/src/components/CalendarWidget.tsx)、[`ShortcutCard.tsx`](../packages/web/src/components/ShortcutCard.tsx)、[`BottomDock.tsx`](../packages/web/src/components/BottomDock.tsx)、[`App.tsx`](../packages/web/src/App.tsx) & [`index.css`](../packages/web/src/index.css)：
+    - 在 `.env-hud-surface` 上下边缘新增 1:1 矢量微雕 `EnvSilksongCrownSvg`（大黄蜂面具双角头雕 + 左右镜像巴洛克卷草涡卷）与 `EnvSilksongPedestalSvg`（纵向对半微刻圣甲虫圆印 + `S`/`Ƨ` 双旋涡卷与上翘莨菪羽叶翼），采用纯几何矢量抗锯齿填充（`shapeRendering="geometricPrecision"`）与 `outline: 1px solid transparent` 消除 3D 透视旋转锯齿，拉宽 `34px`/`30px` 系泊间距并将 `1px` 金丝下沉至 `z-10` 悬停于双角尖外侧渐隐，零遮挡面具；
+    - 新增按需挂载的 4 层平级渐进镜头景深虚化 `.env-hud-blur-s1..s4`（`4px → 10px → 18px → 28px`，`background: transparent` + 正交二维遮罩覆盖花冠全宽，零边界痕迹；外层 `.env-hud-dock` 保持 `0ms` `opacity: 1`，消除父级透明度引发的 `110ms` 模糊延迟）；
+    - 将 `EnvHudPopover` 与 `CalendarWidget` 统一升级为外层物理静止命中区（`.env-hud-dock` / `.calendar-hit-zone`）接管事件与 CSS `:hover`、内层 `rAF` 驱动 3D 倾斜与 24K 流光扫光的双层防抖架构，彻底根治边缘 `1~5px` 悬停振荡。
+  - `[test/release]` [`ui-regression-guards.test.mjs`](../packages/web/tests/ui-regression-guards.test.mjs)、[`package.json`](../package.json)、[`Dockerfile`](../Dockerfile) & [`manifest.json`](../packages/extension/public/manifest.json)：新增香槟骨瓷防死黑回退、大黄蜂顶冠/圣甲虫底托、零延迟四级渐进模糊、双层静止防抖与日历 3D 倾斜回归守卫，全链路版本号升级至 `1.3.1`。
+- **验证与实测结果**：
+  - 单测与构建：`pnpm test`（全仓 **99/99** 通过：`shared` 44 + `server` 31 + `web` 24）、`pnpm run build`（`shared` / `extension` / `web` 全包 0 错误 0 警告）、`pack-ota-release.mjs` SHA-256 归档预检通过。
+- **关联文档更新**：[`02-ui-ux-and-performance.md`](./02-ui-ux-and-performance.md)、[`05-pitfalls-and-anti-patterns.md`](./05-pitfalls-and-anti-patterns.md)（`PIT-44`、`PIT-45`）、[`07-iteration-log.md`](./07-iteration-log.md)。
+
+---
+
 ## v1.3.0（正式发版）— 丝之歌平铺文件夹与自由网格、Agent 编排接口、高清图标管线及跨分支深度融合加固（2026-12-24）
 
 > 本次 `v1.3.0` 正式发版（自上一正式标签 `v1.2.11` 起）完整汇合以下三大阶段成果，版本号统一发布为 `1.3.0`（`tag: v1.3.0`）：

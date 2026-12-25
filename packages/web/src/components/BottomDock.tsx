@@ -246,10 +246,15 @@ export const BottomDock: React.FC<Props> = React.memo(
 
       // Active Dock tile holds translate3d(0, -6px, 0) scale(1.08) (~9.7px lift above resting slot top)
       const elevatedTileTop = rect.top - 9.5;
-      const popBottomY = dockRect.top - 20;
-      const tetherLength = Math.max(18, Math.round(elevatedTileTop - popBottomY));
+      const gap = 30;
+      const crownClearance = 18;
+      const popBottomY = Math.min(dockRect.top - 26, Math.round(elevatedTileTop - gap));
+      const tetherLength = Math.max(26, Math.round(elevatedTileTop - popBottomY));
       const bottom = window.innerHeight - popBottomY;
-      const maxListHeight = Math.min(340, Math.max(140, Math.floor(popBottomY - 56)));
+      const maxListHeight = Math.min(
+        340,
+        Math.max(140, Math.floor(popBottomY - (56 + crownClearance)))
+      );
 
       setEnvCoords({
         left,

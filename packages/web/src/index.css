@@ -274,19 +274,20 @@ body {
     15px 15px;
 }
 
-.tile-hit-zone:hover .tech-tile .hud-corners,
-.glass-crystal:hover .hud-corners {
+.tile-hit-zone:hover .tech-tile .hud-corners {
   opacity: 1;
   transform: translateZ(0) scale(1.032);
 }
 
 .env-hud-surface .hud-corners,
-.ktab-bottom-dock .hud-corners {
+.ktab-bottom-dock .hud-corners,
+.calendar-surface .hud-corners {
   inset: 4.5px;
 }
 
-.env-hud-surface:hover .hud-corners,
-.ktab-bottom-dock:hover .hud-corners {
+.env-hud-dock:hover .env-hud-surface .hud-corners,
+.ktab-bottom-dock:hover .hud-corners,
+.calendar-hit-zone:hover .calendar-surface .hud-corners {
   opacity: 1;
   transform: translateZ(0) scale(1.014);
 }
@@ -392,7 +393,41 @@ body {
   mask-image: linear-gradient(112deg, transparent 36%, rgba(0, 0, 0, 0.58) 74%, black 100%);
 }
 
-.glass-crystal:hover::before {
+.calendar-surface {
+  transition:
+    transform 0.26s cubic-bezier(0.22, 1.35, 0.36, 1),
+    border-color 0.2s ease,
+    box-shadow 0.22s ease;
+}
+
+.calendar-surface[data-tracking="true"] {
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.22s ease;
+}
+
+.calendar-hit-zone:hover .calendar-surface {
+  background:
+    radial-gradient(
+      190px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(255, 255, 255, 0.66) 0%,
+      rgba(248, 236, 208, 0.24) 48%,
+      transparent 78%
+    ),
+    linear-gradient(
+      148deg,
+      rgba(255, 255, 255, min(0.96, calc(var(--glass-opacity) + 0.7))) 0%,
+      rgba(255, 254, 250, min(0.93, calc(var(--glass-opacity) + 0.6))) 58%,
+      rgba(251, 247, 238, min(0.95, calc(var(--glass-opacity) + 0.66))) 100%
+    );
+  border-color: rgba(184, 152, 92, 0.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 22px 42px -12px rgba(88, 68, 36, 0.26),
+    0 6px 18px -6px rgba(164, 134, 80, 0.22);
+}
+
+.calendar-hit-zone:hover .glass-crystal::before {
   inset: 0 0 -20px -20px;
   will-change: transform;
   background-image:
@@ -641,7 +676,8 @@ body {
 }
 
 .tile-hit-zone:hover .tech-tile .tile-hover-sheen,
-.env-hud-surface:hover .tile-hover-sheen,
+.env-hud-dock:hover .env-hud-surface .tile-hover-sheen,
+.calendar-hit-zone:hover .glass-crystal .tile-hover-sheen,
 .dock-tile-slot:hover .tile-hover-sheen,
 .silksong-frame:hover .silksong-veil-clip .tile-hover-sheen {
   animation: tile-foil-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -745,17 +781,185 @@ body {
   }
 }
 
+@keyframes env-blur-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 /* =========================================================
    ETCHED CRYSTAL GLASS + CHAMPAGNE-GOLD MULTI-ENV LAUNCH DOCK
-   Outer .env-hud-dock stays 100% stationary for zero-jitter hover;
-   Inner .env-hud-surface handles 3D tilt, 4-corner brackets & diamond lattice!
+   Outer .env-hud-dock MUST stay opacity:1 & transform:none from t=0ms
+   (zero-jitter hover + zero Blink Backdrop-Root 110ms delay on child backdrop-filter!);
+   .env-hud-enter runs the 110ms entrance glide while .env-hud-surface handles 3D tilt.
    ========================================================= */
 .env-hud-dock {
-  animation: env-dock-in 110ms cubic-bezier(0.2, 1, 0.3, 1) both;
+  opacity: 1;
+}
+
+.env-hud-enter {
+  animation: env-dock-in 110ms cubic-bezier(0.2, 1, 0.3, 1);
+}
+
+/* On-demand stationary 4-sibling progressive optical bokeh behind EnvHudPopover & its Silksong Crown/Pedestal:
+   - CRITICAL BLINK RULE: All 4 stages MUST be flat siblings under an opacity:1 ancestor (never inside an ancestor animating opacity:0->1 or mask-image, which creates a Backdrop Root and delays blur by 110ms!)
+   - Pure transparent lens blur (ZERO colored background box tint, ZERO hard border cutoff)
+   - Steps blur radius smoothly 4px -> 10px -> 18px -> 28px from Frame 0 in lockstep with .env-hud-enter */
+.env-hud-blur-s1,
+.env-hud-blur-s2,
+.env-hud-blur-s3,
+.env-hud-blur-s4 {
+  position: absolute;
+  pointer-events: none;
+  background: transparent;
+  animation: env-blur-in 105ms cubic-bezier(0.2, 1, 0.3, 1);
+}
+
+.env-hud-blur-s1 {
+  inset: -86px -84px;
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  -webkit-mask-image: radial-gradient(
+    50% 50% at 50% 50%,
+    #000 0%,
+    #000 46%,
+    rgba(0, 0, 0, 0.68) 64%,
+    rgba(0, 0, 0, 0.26) 82%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    50% 50% at 50% 50%,
+    #000 0%,
+    #000 46%,
+    rgba(0, 0, 0, 0.68) 64%,
+    rgba(0, 0, 0, 0.26) 82%,
+    transparent 100%
+  );
+}
+
+.env-hud-blur-s2 {
+  inset: -64px -62px;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  -webkit-mask-image: radial-gradient(
+    50% 50% at 50% 50%,
+    #000 0%,
+    #000 50%,
+    rgba(0, 0, 0, 0.72) 68%,
+    rgba(0, 0, 0, 0.28) 85%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    50% 50% at 50% 50%,
+    #000 0%,
+    #000 50%,
+    rgba(0, 0, 0, 0.72) 68%,
+    rgba(0, 0, 0, 0.28) 85%,
+    transparent 100%
+  );
+}
+
+.env-hud-blur-s3 {
+  inset: -46px -42px;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  -webkit-mask-image:
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.42) 10%,
+      #000 22%,
+      #000 78%,
+      rgba(0, 0, 0, 0.42) 90%,
+      transparent 100%
+    ),
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.42) 9%,
+      #000 20%,
+      #000 80%,
+      rgba(0, 0, 0, 0.42) 91%,
+      transparent 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.42) 10%,
+      #000 22%,
+      #000 78%,
+      rgba(0, 0, 0, 0.42) 90%,
+      transparent 100%
+    ),
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.42) 9%,
+      #000 20%,
+      #000 80%,
+      rgba(0, 0, 0, 0.42) 91%,
+      transparent 100%
+    );
+  mask-composite: intersect;
+}
+
+.env-hud-blur-s4 {
+  inset: -32px -26px;
+  -webkit-backdrop-filter: blur(28px) saturate(1.06);
+  backdrop-filter: blur(28px) saturate(1.06);
+  -webkit-mask-image:
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.58) 7%,
+      #000 15%,
+      #000 85%,
+      rgba(0, 0, 0, 0.58) 93%,
+      transparent 100%
+    ),
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.58) 6%,
+      #000 14%,
+      #000 86%,
+      rgba(0, 0, 0, 0.58) 94%,
+      transparent 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(
+      180deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.58) 7%,
+      #000 15%,
+      #000 85%,
+      rgba(0, 0, 0, 0.58) 93%,
+      transparent 100%
+    ),
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(0, 0, 0, 0.58) 6%,
+      #000 14%,
+      #000 86%,
+      rgba(0, 0, 0, 0.58) 94%,
+      transparent 100%
+    );
+  mask-composite: intersect;
 }
 
 .env-hud-surface {
   position: relative;
+  /* 1px transparent outline forces GPU compositor to preserve a 1px alpha apron around the 3D-tilted quad for hardware bilinear edge anti-aliasing (0 staircase jaggies!) */
+  outline: 1px solid transparent;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
   background:
     linear-gradient(
       132deg,
@@ -787,7 +991,7 @@ body {
     box-shadow 0.22s ease;
 }
 
-.env-hud-surface:hover {
+.env-hud-dock:hover .env-hud-surface {
   background:
     radial-gradient(
       195px circle at var(--mx, 50%) var(--my, 50%),
@@ -841,7 +1045,7 @@ body {
   mask-image: linear-gradient(112deg, transparent 36%, rgba(0, 0, 0, 0.58) 74%, black 100%);
 }
 
-.env-hud-surface:hover .env-hud-clip::before {
+.env-hud-dock:hover .env-hud-surface .env-hud-clip::before {
   inset: 0 0 -20px -20px;
   will-change: transform;
   background-image:
@@ -866,9 +1070,12 @@ body {
 .env-hud-surface::after {
   content: "";
   position: absolute;
-  inset: -1px;
-  border-radius: 17px;
-  padding: 2px;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  outline: 1px solid transparent;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
   pointer-events: none;
   z-index: 25;
   background: conic-gradient(
@@ -909,7 +1116,7 @@ body {
     0 6px 18px -6px rgba(154, 128, 78, 0.2);
 }
 
-.env-hud-dock[data-dark-wp="true"] .env-hud-surface:hover {
+.env-hud-dock[data-dark-wp="true"]:hover .env-hud-surface {
   background:
     radial-gradient(
       195px circle at var(--mx, 50%) var(--my, 50%),
@@ -948,7 +1155,7 @@ body {
     );
 }
 
-.env-hud-dock[data-dark-wp="true"] .env-hud-surface:hover .env-hud-clip::before {
+.env-hud-dock[data-dark-wp="true"]:hover .env-hud-surface .env-hud-clip::before {
   will-change: transform;
   background-image:
     linear-gradient(
@@ -1113,8 +1320,29 @@ body {
     );
 }
 
+[data-wp-tone="dark"] .calendar-hit-zone:hover .calendar-surface {
+  background:
+    radial-gradient(
+      190px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(246, 232, 198, 0.17) 0%,
+      rgba(212, 188, 138, 0.06) 48%,
+      transparent 78%
+    ),
+    linear-gradient(
+      148deg,
+      rgba(34, 31, 26, 0.76) 0%,
+      rgba(22, 20, 17, 0.62) 60%,
+      rgba(36, 32, 26, 0.7) 100%
+    );
+  border-color: rgba(224, 200, 150, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 234, 0.2),
+    0 22px 44px -12px rgba(0, 0, 0, 0.64),
+    0 8px 18px -8px rgba(184, 154, 98, 0.24);
+}
+
 [data-wp-tone="dark"] .tile-hit-zone:hover .tech-tile::before,
-[data-wp-tone="dark"] .glass-crystal:hover::before {
+[data-wp-tone="dark"] .calendar-hit-zone:hover .glass-crystal::before {
   will-change: transform;
   background-image:
     linear-gradient(
@@ -1646,7 +1874,9 @@ body {
 }
 
 /* =========================================================
-   SILKSONG IRIDESCENT FLUID RESIZABLE WORKSPACE FOLDER FRAME
+   SILKSONG AUTHENTIC GOTHIC CARVED-BONE WORKSPACE FOLDER FRAME
+   Calligraphic variable-width filled bone paths + evenodd eyelets
+   + asymmetric breathing gaps + hollow winged waist pointers
    0 backdrop-filter · 0 idle animations (activates ONLY on
    :hover, [data-drop-over="true"], or [data-resizing="true"])
    ========================================================= */
@@ -1655,70 +1885,96 @@ body {
     stroke-dashoffset: 0;
   }
   100% {
-    stroke-dashoffset: -1200;
-  }
-}
-
-@keyframes silk-aura-drift {
-  0% {
-    transform: translate3d(-4%, -3%, 0) rotate(0deg);
-  }
-  50% {
-    transform: translate3d(4%, 3%, 0) rotate(180deg);
-  }
-  100% {
-    transform: translate3d(-4%, -3%, 0) rotate(360deg);
-  }
-}
-
-@keyframes silk-crest-pulse {
-  0% {
-    transform: scale(0.8);
-    opacity: 0.95;
-  }
-  100% {
-    transform: scale(2.25);
-    opacity: 0;
+    stroke-dashoffset: -720;
   }
 }
 
 .silksong-frame {
   position: relative;
   user-select: none;
-  --silk-main: #8f6e36;
-  --silk-bright: #b6893b;
-  --silk-soft: rgba(150, 118, 62, 0.36);
-  --silk-ink: #241d15;
-  --silk-meta: rgba(118, 90, 42, 0.88);
+  /* 亮壁纸态：温润 18K 哑光香槟古铜金三色阶立体浮雕 + 0.75px 珠光暖白托底微边（与全站 .hud-corners #A58246 完全同源） */
+  --silk-bone-hi: #be9b5e;
+  --silk-bone: #9a7840;
+  --silk-bone-lo: #7d5f2d;
+  --silk-bone-rim: rgba(255, 253, 247, 0.88);
+  --silk-main: #9a7840;
+  --silk-bright: #d4b47c;
+  --silk-soft: rgba(154, 120, 64, 0.3);
+  --silk-ink: #5c4728;
+  --silk-meta: rgba(116, 90, 50, 0.86);
   --silk-veil-rgb: 255, 253, 249;
-  --silk-veil-alpha: 0.44;
-  --silk-core: #a82c2c;
-  --silk-irid-1: #c27d2e;
-  --silk-irid-2: #c94b72;
-  --silk-irid-3: #6c5ce7;
-  --silk-irid-4: #0e9aa7;
-  --silk-irid-5: #d49b38;
+  --silk-core: #bc4752;
+  --silk-irid-1: #d4b47c;
+  --silk-irid-2: #fffaf0;
+  --silk-irid-3: #c96b74;
+  --silk-irid-4: #e8cfa0;
+  --silk-irid-5: #b58d4d;
 }
 
 [data-wp-tone="dark"] .silksong-frame,
 .silksong-frame[data-wp-tone="dark"] {
-  --silk-main: #dfc48e;
-  --silk-bright: #f7e4b6;
-  --silk-soft: rgba(226, 201, 150, 0.3);
-  --silk-ink: #fbf6ec;
-  --silk-meta: rgba(232, 210, 164, 0.8);
-  --silk-veil-rgb: 18, 16, 15;
-  --silk-veil-alpha: 0.56;
-  --silk-core: #c43636;
-  --silk-irid-1: #f5d284;
-  --silk-irid-2: #f48fb1;
-  --silk-irid-3: #a29bfe;
-  --silk-irid-4: #48dbfb;
-  --silk-irid-5: #ffeaa7;
+  /* 暗壁纸态：月光象牙香槟骨瓷三色阶立体渐变 + 暖调熏黑曜石纱（与全站暗态 #DFC695 完美咬合） */
+  --silk-bone-hi: #fdf6e7;
+  --silk-bone: #e5cfa3;
+  --silk-bone-lo: #c4a66e;
+  --silk-bone-rim: rgba(14, 11, 8, 0.78);
+  --silk-main: #e5cfa3;
+  --silk-bright: #fbf2de;
+  --silk-soft: rgba(229, 207, 163, 0.3);
+  --silk-ink: #faf5ea;
+  --silk-meta: rgba(229, 207, 163, 0.82);
+  --silk-veil-rgb: 20, 18, 15;
+  --silk-core: #de5460;
+  --silk-irid-1: #fdf6e7;
+  --silk-irid-2: #ebd2a0;
+  --silk-irid-3: #e46c76;
+  --silk-irid-4: #fffaf0;
+  --silk-irid-5: #d2b37c;
 }
 
 .silksong-frame[data-accent="pure-gold"] {
-  --silk-core: var(--silk-bright);
+  --silk-core: #c79a46;
+  --silk-irid-3: #f3dfb8;
+}
+
+[data-wp-tone="dark"] .silksong-frame[data-accent="pure-gold"],
+.silksong-frame[data-wp-tone="dark"][data-accent="pure-gold"] {
+  --silk-core: #ebd2a0;
+  --silk-irid-3: #fff6e0;
+}
+
+.silksong-title-serif {
+  font-family:
+    "Cinzel",
+    "Trajan Pro",
+    "Georgia",
+    "Times New Roman",
+    "Songti SC",
+    "STSong",
+    "Noto Serif SC",
+    var(--font-display),
+    serif;
+  text-shadow:
+    0 1px 0 rgba(255, 253, 249, 0.94),
+    0 0 12px rgba(255, 253, 247, 0.72);
+}
+
+[data-wp-tone="dark"] .silksong-title-serif,
+.silksong-frame[data-wp-tone="dark"] .silksong-title-serif {
+  text-shadow:
+    0 1px 4px rgba(14, 11, 8, 0.9),
+    0 2px 12px rgba(14, 11, 8, 0.56);
+}
+
+.silksong-action-btn {
+  color: var(--silk-bone);
+  background: rgba(var(--silk-veil-rgb), 0.86);
+  border: 1px solid var(--silk-soft);
+}
+
+.silksong-action-btn:hover {
+  color: var(--silk-ink);
+  border-color: var(--silk-bone);
 }
 
 .silksong-surface {
@@ -1734,7 +1990,29 @@ body {
   transition: none;
 }
 
-/* 文件夹内部对角菱格蚀刻暗纹（空闲 0 动画，悬停与 Link / Env 同款 diamond-lattice-flow 流动） */
+/* 随 --glass-opacity 呼吸的高透无界羽化晶纱（亮态）与暖调熏黑曜石羽化底纱（暗态），边缘 0 透明消融、零方底块、零毛玻璃 */
+.silksong-veil-clip {
+  background: radial-gradient(
+    ellipse 92% 88% at 50% 48%,
+    rgba(255, 253, 249, min(0.56, calc(var(--glass-opacity, 0.16) * 0.9 + 0.196))) 0%,
+    rgba(253, 248, 238, min(0.36, calc(var(--glass-opacity, 0.16) * 0.6 + 0.104))) 56%,
+    rgba(250, 243, 230, 0) 100%
+  );
+  box-shadow: none;
+}
+
+[data-wp-tone="dark"] .silksong-veil-clip,
+.silksong-frame[data-wp-tone="dark"] .silksong-veil-clip {
+  background: radial-gradient(
+    ellipse 94% 90% at 50% 48%,
+    rgba(20, 18, 15, min(0.68, calc(var(--glass-opacity, 0.16) * 0.75 + 0.4))) 0%,
+    rgba(20, 18, 15, min(0.46, calc(var(--glass-opacity, 0.16) * 0.5 + 0.24))) 60%,
+    rgba(20, 18, 15, 0) 100%
+  );
+  box-shadow: none;
+}
+
+/* 文件夹内部对角菱格蚀刻暗纹（向边缘无痕羽化消融，空闲 0 动画，悬停与 Link / Env 同款 diamond-lattice-flow 流动） */
 .silksong-veil-clip::before {
   content: "";
   position: absolute;
@@ -1745,20 +2023,30 @@ body {
     linear-gradient(
       45deg,
       transparent calc(50% - 0.55px),
-      rgba(176, 146, 92, 0.19) calc(50% - 0.55px),
-      rgba(176, 146, 92, 0.19) calc(50% + 0.55px),
+      rgba(166, 134, 78, 0.16) calc(50% - 0.55px),
+      rgba(166, 134, 78, 0.16) calc(50% + 0.55px),
       transparent calc(50% + 0.55px)
     ),
     linear-gradient(
       -45deg,
       transparent calc(50% - 0.55px),
-      rgba(176, 146, 92, 0.19) calc(50% - 0.55px),
-      rgba(176, 146, 92, 0.19) calc(50% + 0.55px),
+      rgba(166, 134, 78, 0.16) calc(50% - 0.55px),
+      rgba(166, 134, 78, 0.16) calc(50% + 0.55px),
       transparent calc(50% + 0.55px)
     );
-  -webkit-mask-image: linear-gradient(124deg, transparent 42%, rgba(0, 0, 0, 0.52) 78%, black 100%);
-  mask-image: linear-gradient(124deg, transparent 42%, rgba(0, 0, 0, 0.52) 78%, black 100%);
-  opacity: calc(0.58 + var(--halo-intensity) * 0.65);
+  -webkit-mask-image: radial-gradient(
+    ellipse 78% 74% at 56% 54%,
+    rgba(0, 0, 0, 0.62) 0%,
+    rgba(0, 0, 0, 0.26) 58%,
+    transparent 92%
+  );
+  mask-image: radial-gradient(
+    ellipse 78% 74% at 56% 54%,
+    rgba(0, 0, 0, 0.62) 0%,
+    rgba(0, 0, 0, 0.26) 58%,
+    transparent 92%
+  );
+  opacity: calc(0.5 + var(--halo-intensity) * 0.6);
   transition: opacity 0.24s ease;
 }
 
@@ -1768,36 +2056,36 @@ body {
     linear-gradient(
       45deg,
       transparent calc(50% - 0.55px),
-      rgba(223, 198, 149, 0.16) calc(50% - 0.55px),
-      rgba(223, 198, 149, 0.16) calc(50% + 0.55px),
+      rgba(229, 207, 163, 0.14) calc(50% - 0.55px),
+      rgba(229, 207, 163, 0.14) calc(50% + 0.55px),
       transparent calc(50% + 0.55px)
     ),
     linear-gradient(
       -45deg,
       transparent calc(50% - 0.55px),
-      rgba(223, 198, 149, 0.16) calc(50% - 0.55px),
-      rgba(223, 198, 149, 0.16) calc(50% + 0.55px),
+      rgba(229, 207, 163, 0.14) calc(50% - 0.55px),
+      rgba(229, 207, 163, 0.14) calc(50% + 0.55px),
       transparent calc(50% + 0.55px)
     );
 }
 
 .silksong-frame:hover .silksong-veil-clip::before {
   inset: 0 0 -20px -20px;
-  opacity: 0.94;
+  opacity: 0.92;
   will-change: transform;
   background-image:
     linear-gradient(
       45deg,
       transparent calc(50% - 0.6px),
-      rgba(196, 156, 82, 0.34) calc(50% - 0.6px),
-      rgba(196, 156, 82, 0.34) calc(50% + 0.6px),
+      rgba(184, 146, 76, 0.3) calc(50% - 0.6px),
+      rgba(184, 146, 76, 0.3) calc(50% + 0.6px),
       transparent calc(50% + 0.6px)
     ),
     linear-gradient(
       -45deg,
       transparent calc(50% - 0.6px),
-      rgba(196, 156, 82, 0.34) calc(50% - 0.6px),
-      rgba(196, 156, 82, 0.34) calc(50% + 0.6px),
+      rgba(184, 146, 76, 0.3) calc(50% - 0.6px),
+      rgba(184, 146, 76, 0.3) calc(50% + 0.6px),
       transparent calc(50% + 0.6px)
     );
   animation: diamond-lattice-flow 2.1s linear infinite;
@@ -1809,27 +2097,27 @@ body {
     linear-gradient(
       45deg,
       transparent calc(50% - 0.6px),
-      rgba(236, 210, 154, 0.3) calc(50% - 0.6px),
-      rgba(236, 210, 154, 0.3) calc(50% + 0.6px),
+      rgba(236, 210, 154, 0.28) calc(50% - 0.6px),
+      rgba(236, 210, 154, 0.28) calc(50% + 0.6px),
       transparent calc(50% + 0.6px)
     ),
     linear-gradient(
       -45deg,
       transparent calc(50% - 0.6px),
-      rgba(236, 210, 154, 0.3) calc(50% - 0.6px),
-      rgba(236, 210, 154, 0.3) calc(50% + 0.6px),
+      rgba(236, 210, 154, 0.28) calc(50% - 0.6px),
+      rgba(236, 210, 154, 0.28) calc(50% + 0.6px),
       transparent calc(50% + 0.6px)
     );
 }
 
-/* 游标追踪 24K 香槟镜面聚光折射 */
+/* 游标追踪镜面微辉 */
 .silksong-cursor-glow {
   opacity: 0;
   transition: opacity 0.24s ease;
   background: radial-gradient(
-    240px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(255, 250, 232, 0.38) 0%,
-    rgba(236, 206, 146, 0.14) 44%,
+    230px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 252, 244, 0.38) 0%,
+    rgba(190, 155, 94, 0.11) 44%,
     transparent 74%
   );
 }
@@ -1837,10 +2125,10 @@ body {
 [data-wp-tone="dark"] .silksong-cursor-glow,
 .silksong-frame[data-wp-tone="dark"] .silksong-cursor-glow {
   background: radial-gradient(
-    240px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(255, 244, 214, 0.16) 0%,
-    rgba(218, 184, 112, 0.07) 44%,
-    transparent 74%
+    230px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(246, 232, 198, 0.15) 0%,
+    rgba(229, 207, 163, 0.05) 48%,
+    transparent 76%
   );
 }
 
@@ -1848,122 +2136,193 @@ body {
   opacity: 1;
 }
 
+/* 沿骨雕凹槽掠过的流光高光轨（空闲 0 动画，仅在悬停/拖入/缩放时激活） */
 .silksong-frame .silk-fluid-soft {
-  stroke-dasharray: 230 370;
+  stroke-dasharray: 120 260;
   stroke-dashoffset: 0;
   opacity: 0;
-  transition: opacity 0.28s ease;
+  transition: opacity 0.26s ease;
 }
 
 .silksong-frame .silk-fluid-core {
-  stroke-dasharray: 185 415;
-  stroke-dashoffset: -40;
+  stroke-dasharray: 96 284;
+  stroke-dashoffset: -24;
   opacity: 0;
-  transition: opacity 0.28s ease;
+  transition: opacity 0.26s ease;
 }
 
 .silksong-frame:hover .silk-fluid-soft,
 .silksong-frame[data-drop-over="true"] .silk-fluid-soft,
 .silksong-frame[data-resizing="true"] .silk-fluid-soft {
-  opacity: 0.52;
-  animation: silk-fluid-flow 3.4s linear infinite;
+  opacity: 0.42;
+  animation: silk-fluid-flow 2.8s linear infinite;
 }
 
 .silksong-frame:hover .silk-fluid-core,
 .silksong-frame[data-drop-over="true"] .silk-fluid-core,
 .silksong-frame[data-resizing="true"] .silk-fluid-core {
+  opacity: 0.94;
+  animation: silk-fluid-flow 2.8s linear infinite;
+}
+
+/* 左右腰际双翼镂空指针徽 ◄ ►：常态凝练，悬停/拖入/缩放时纯 GPU translate3d 向外张翼点亮 */
+.silksong-frame .silk-waist-left,
+.silksong-frame .silk-waist-right {
+  opacity: 0.88;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1.4, 0.36, 1),
+    opacity 0.22s ease;
+}
+
+.silksong-frame:hover .silk-waist-left,
+.silksong-frame[data-drop-over="true"] .silk-waist-left,
+.silksong-frame[data-resizing="true"] .silk-waist-left {
   opacity: 1;
-  animation: silk-fluid-flow 2.4s linear infinite;
+  transform: translate3d(-3.5px, 0, 0) scale(1.08);
 }
 
-.silksong-frame .silk-fluid-veil {
-  opacity: 0;
-  transition: opacity 0.34s ease;
-  background: conic-gradient(
-    from 0deg at 50% 50%,
-    rgba(194, 125, 46, 0.16),
-    rgba(201, 75, 114, 0.14),
-    rgba(108, 92, 231, 0.13),
-    rgba(14, 154, 167, 0.14),
-    rgba(212, 155, 56, 0.16),
-    rgba(194, 125, 46, 0.16)
-  );
-}
-
-.silksong-frame:hover .silk-fluid-veil,
-.silksong-frame[data-drop-over="true"] .silk-fluid-veil,
-.silksong-frame[data-resizing="true"] .silk-fluid-veil {
-  opacity: 0.92;
-  animation: silk-aura-drift 9s linear infinite;
-}
-
-.silksong-frame .silk-wing-tl,
-.silksong-frame .silk-wing-tr,
-.silksong-frame .silk-wing-bl,
-.silksong-frame .silk-wing-br {
-  transition: transform 0.3s cubic-bezier(0.22, 1.4, 0.36, 1);
-}
-
-.silksong-frame:hover .silk-wing-tl,
-.silksong-frame[data-drop-over="true"] .silk-wing-tl {
-  transform: translate(-3.5px, -3.5px);
-}
-
-.silksong-frame:hover .silk-wing-tr,
-.silksong-frame[data-drop-over="true"] .silk-wing-tr {
-  transform: translate(3.5px, -3.5px);
-}
-
-.silksong-frame:hover .silk-wing-bl,
-.silksong-frame[data-drop-over="true"] .silk-wing-bl {
-  transform: translate(-3.5px, 3.5px);
-}
-
-.silksong-frame:hover .silk-wing-br,
-.silksong-frame[data-drop-over="true"] .silk-wing-br {
-  transform: translate(3.5px, 3.5px);
+.silksong-frame:hover .silk-waist-right,
+.silksong-frame[data-drop-over="true"] .silk-waist-right,
+.silksong-frame[data-resizing="true"] .silk-waist-right {
+  opacity: 1;
+  transform: translate3d(3.5px, 0, 0) scale(1.08);
 }
 
 .silksong-frame .silk-crest-diamond {
   transform-box: fill-box;
   transform-origin: center;
-  transition: transform 0.34s cubic-bezier(0.22, 1.5, 0.36, 1);
+  transition: transform 0.32s cubic-bezier(0.22, 1.45, 0.36, 1);
 }
 
 .silksong-frame:hover .silk-crest-diamond,
 .silksong-frame[data-drop-over="true"] .silk-crest-diamond {
-  transform: scale(1.2) rotate(90deg);
+  transform: scale(1.14);
 }
 
-.silksong-frame .silk-crest-ring {
-  transform-box: fill-box;
-  transform-origin: center;
-  opacity: 0;
-}
-
-.silksong-frame:hover .silk-crest-ring,
-.silksong-frame[data-drop-over="true"] .silk-crest-ring {
-  animation: silk-crest-pulse 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
+/* 空物品槽：香槟古铜金镶珠光微边（亮态）/ 淡香槟象牙镶暖曜石微边（暗态）斜对角骨爪微刻角 */
 .silksong-empty-slot {
-  border: 1px dashed var(--silk-soft);
-  opacity: 0.48;
+  position: relative;
+  opacity: 0.62;
+  background-repeat: no-repeat;
+  background-size:
+    17px 17px,
+    17px 17px;
+  background-position:
+    top left,
+    bottom right;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%239a7840' stroke='%23fffdf7' stroke-width='0.55' paint-order='stroke fill' fill-rule='evenodd' d='M1 1C4.5 1.8 8.2 3.2 18.5 3.6C11.2 4.4 6.8 5.2 5.2 6.8C3.6 8.4 4.4 11.4 3.6 18.5C3.2 8.2 1.8 4.5 1 1ZM3.4 3.4C5.2 3.6 6.5 4.8 6.6 6.6C4.8 6.5 3.6 5.2 3.4 3.4Z'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%239a7840' stroke='%23fffdf7' stroke-width='0.55' paint-order='stroke fill' fill-rule='evenodd' d='M19 19C15.5 18.2 11.8 16.8 1.5 16.4C8.8 15.6 13.2 14.8 14.8 13.2C16.4 11.6 15.6 8.6 16.4 1.5C16.8 11.8 18.2 15.5 19 19ZM16.6 16.6C14.8 16.4 13.5 15.2 13.4 13.4C15.2 13.5 16.4 14.8 16.6 16.6Z'/%3E%3C/svg%3E");
   transition:
     opacity 0.22s ease,
-    border-color 0.22s ease,
-    transform 0.22s ease;
+    transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+[data-wp-tone="dark"] .silksong-empty-slot,
+.silksong-frame[data-wp-tone="dark"] .silksong-empty-slot {
+  opacity: 0.52;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23e8d4ab' stroke='%230e0b08' stroke-width='0.5' paint-order='stroke fill' fill-rule='evenodd' d='M1 1C4.5 1.8 8.2 3.2 18.5 3.6C11.2 4.4 6.8 5.2 5.2 6.8C3.6 8.4 4.4 11.4 3.6 18.5C3.2 8.2 1.8 4.5 1 1ZM3.4 3.4C5.2 3.6 6.5 4.8 6.6 6.6C4.8 6.5 3.6 5.2 3.4 3.4Z'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23e8d4ab' stroke='%230e0b08' stroke-width='0.5' paint-order='stroke fill' fill-rule='evenodd' d='M19 19C15.5 18.2 11.8 16.8 1.5 16.4C8.8 15.6 13.2 14.8 14.8 13.2C16.4 11.6 15.6 8.6 16.4 1.5C16.8 11.8 18.2 15.5 19 19ZM16.6 16.6C14.8 16.4 13.5 15.2 13.4 13.4C15.2 13.5 16.4 14.8 16.6 16.6Z'/%3E%3C/svg%3E");
+}
+
+.silksong-slot-pip {
+  width: 5px;
+  height: 5px;
+  transform: rotate(45deg);
+  border: 1px solid var(--silk-bone);
+  opacity: 0.68;
+  transition:
+    transform 0.22s ease,
+    background-color 0.22s ease;
 }
 
 .silksong-frame:hover .silksong-empty-slot,
 .silksong-frame[data-drop-over="true"] .silksong-empty-slot {
-  opacity: 0.86;
-  border-color: var(--silk-bright);
+  opacity: 0.84;
 }
 
 .silksong-empty-slot:hover {
+  opacity: 1 !important;
+  transform: translate3d(0, -1.5px, 0) scale(1.05);
+}
+
+.silksong-empty-slot:hover .silksong-slot-pip {
+  background-color: var(--silk-core);
+  border-color: var(--silk-core);
   opacity: 1;
-  transform: translate3d(0, -1.5px, 0);
+  transform: rotate(45deg) scale(1.15);
+}
+
+/* 文件夹内部 Link 卡片悬停锁定角：左上+右下斜对角锋锐香槟骨爪框（亮态 #9A7840 镶珠光边 / 暗态 #FDF6E7 镶古金边）
+   与 ShortcutCard 悬停抬升位移 (-6px/scale 1.08 或 -3px/scale 1.035) 1:1 同步腾空锁定，零错位穿模！ */
+.silksong-inner-grid .tile-hit-zone > div > div.relative::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  pointer-events: none;
+  z-index: 22;
+  opacity: 0;
+  transform: translate3d(0, 2px, 0) scale(1.18);
+  background-repeat: no-repeat;
+  background-size:
+    20px 20px,
+    20px 20px;
+  background-position:
+    top left,
+    bottom right;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath fill='%239a7840' stroke='%23fffdf7' stroke-width='0.7' paint-order='stroke fill' fill-rule='evenodd' d='M0.8 0.8C5.2 1.8 10.5 3.4 20.5 3.8C12.4 4.8 7.4 5.6 5.6 7.4C3.8 9.2 4.8 12.4 3.8 20.5C3.4 10.5 1.8 5.2 0.8 0.8ZM3.6 3.6C5.8 3.9 7.3 5.4 7.5 7.5C5.4 7.3 3.9 5.8 3.6 3.6Z'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath fill='%239a7840' stroke='%23fffdf7' stroke-width='0.7' paint-order='stroke fill' fill-rule='evenodd' d='M21.2 21.2C16.8 20.2 11.5 18.6 1.5 18.2C9.6 17.2 14.6 16.4 16.4 14.6C18.2 12.8 17.2 9.6 18.2 1.5C18.6 11.5 20.2 16.8 21.2 21.2ZM18.4 18.4C16.2 18.1 14.7 16.6 14.5 14.5C16.6 14.7 18.1 16.2 18.4 18.4Z'/%3E%3C/svg%3E");
+  transition:
+    opacity 0.18s ease,
+    transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+[data-wp-tone="dark"] .silksong-inner-grid .tile-hit-zone > div > div.relative::after,
+.silksong-frame[data-wp-tone="dark"] .silksong-inner-grid .tile-hit-zone > div > div.relative::after {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath fill='%23fdf6e7' stroke='%23c4a66e' stroke-width='0.6' paint-order='stroke fill' fill-rule='evenodd' d='M0.8 0.8C5.2 1.8 10.5 3.4 20.5 3.8C12.4 4.8 7.4 5.6 5.6 7.4C3.8 9.2 4.8 12.4 3.8 20.5C3.4 10.5 1.8 5.2 0.8 0.8ZM3.6 3.6C5.8 3.9 7.3 5.4 7.5 7.5C5.4 7.3 3.9 5.8 3.6 3.6Z'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath fill='%23fdf6e7' stroke='%23c4a66e' stroke-width='0.6' paint-order='stroke fill' fill-rule='evenodd' d='M21.2 21.2C16.8 20.2 11.5 18.6 1.5 18.2C9.6 17.2 14.6 16.4 16.4 14.6C18.2 12.8 17.2 9.6 18.2 1.5C18.6 11.5 20.2 16.8 21.2 21.2ZM18.4 18.4C16.2 18.1 14.7 16.6 14.5 14.5C16.6 14.7 18.1 16.2 18.4 18.4Z'/%3E%3C/svg%3E");
+}
+
+.silksong-inner-grid .tile-hit-zone:hover > div > div.relative::after {
+  opacity: 1;
+  transform: translate3d(0, -6px, 0) scale(1.08);
+}
+
+.silksong-frame[data-vivid-hover="false"] .silksong-inner-grid .tile-hit-zone:hover > div > div.relative::after {
+  opacity: 1;
+  transform: translate3d(0, -3px, 0) scale(1.035);
+}
+
+/* 悬停内部卡片触发斜对角骨爪锁定时，淡出内部圆弧角标避免双角标叠影打架 */
+.silksong-inner-grid .tile-hit-zone:hover .tech-tile .hud-corners {
+  opacity: 0.14;
+}
+
+/* 右下角内拱净空区隐形融合缩放手柄：常态 0 透明零重影，悬停文件夹微透 0.36，移入热区或缩放时 1.0 点亮 */
+.silksong-resize-spur {
+  color: var(--silk-bone);
+  opacity: 0;
+  transition:
+    opacity 0.2s ease,
+    transform 0.22s cubic-bezier(0.22, 1.35, 0.36, 1),
+    color 0.2s ease;
+}
+
+.silksong-frame:hover .silksong-resize-spur {
+  opacity: 0.36;
+}
+
+.silksong-resize-spur:hover,
+.silksong-frame[data-resizing="true"] .silksong-resize-spur {
+  opacity: 1 !important;
+  color: var(--silk-core);
+  transform: scale(1.18);
 }
 
 /* 自由网格拖拽期 1:1 虚化落点引导槽（仅拖拽期间渲染，空闲态 0 DOM 节点） */
@@ -1998,6 +2357,11 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-card-enter,
+  .env-hud-enter,
+  .env-hud-blur-s1,
+  .env-hud-blur-s2,
+  .env-hud-blur-s3,
+  .env-hud-blur-s4,
   .ktab-bottom-dock-wrap,
   .dock-item-arrive,
   .dock-arrive-ring,
@@ -2012,20 +2376,18 @@ body {
   .env-hud-surface::after,
   .ktab-bottom-dock:hover::after,
   .ktab-bottom-dock[data-env-open="true"]::after,
-  .glass-crystal:hover::before,
+  .calendar-hit-zone:hover .glass-crystal::before,
   .tile-hit-zone:hover .tech-tile::before,
-  .env-hud-surface:hover .env-hud-clip::before,
+  .env-hud-dock:hover .env-hud-surface .env-hud-clip::before,
   .ktab-bottom-dock:hover .ktab-bottom-dock-clip::before,
   .prism-search-shell[data-focused="true"]::before,
   .silksong-frame:hover .silk-fluid-soft,
   .silksong-frame:hover .silk-fluid-core,
-  .silksong-frame:hover .silk-fluid-veil,
-  .silksong-frame:hover .silk-crest-ring,
   .silksong-frame:hover .silksong-veil-clip::before,
   .silksong-frame[data-drop-over="true"] .silk-fluid-soft,
   .silksong-frame[data-drop-over="true"] .silk-fluid-core,
-  .silksong-frame[data-drop-over="true"] .silk-fluid-veil,
-  .silksong-frame[data-drop-over="true"] .silk-crest-ring {
+  .silksong-frame[data-resizing="true"] .silk-fluid-soft,
+  .silksong-frame[data-resizing="true"] .silk-fluid-core {
     animation: none !important;
   }
 }
